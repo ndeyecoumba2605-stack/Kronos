@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Support\Api\CalendrierScolaire;
+use App\Support\Api\ProgrammeModules;
 use Carbon\Carbon;
 use Illuminate\Support\Str;
 use Illuminate\Database\Eloquent\Model;
@@ -21,6 +22,9 @@ class Occupation extends Model
                 } elseif (! $o->en_ligne) {
                     $o->lien_visio = null;
                 }
+            }
+            if ($o->type === 'SEANCE' && $o->statut !== 'ANNULEE' && ($o->isDirty('module_id') || $o->isDirty('promotion_id'))) {
+                ProgrammeModules::verifier((int) $o->module_id, (int) $o->promotion_id);
             }
             if ($o->type === 'SEANCE' && $o->statut !== 'ANNULEE' && $o->isDirty('debut')) {
                 CalendrierScolaire::pour((int) $o->promotion_id)->verifier(Carbon::parse($o->debut));

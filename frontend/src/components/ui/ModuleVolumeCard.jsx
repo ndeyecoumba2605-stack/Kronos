@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import api, { apiErrorMessage } from '../../services/api';
 import { useToast } from './Toast';
 import ModuleEnseignantsModal from './ModuleEnseignantsModal';
+import ModulePromotionsModal from './ModulePromotionsModal';
 
 // Résumé des enseignants rattachés au module (visible par l'admin et le responsable).
 function EnseignantsRattaches({ module, peutModifier }) {
@@ -84,10 +85,11 @@ function VolumeBlock({ label, hint, total, heuresProgrammees, restant }) {
 }
 
 // Carte module avec volumes CM / TD / TP séparés (données de ModulePayload).
-export default function ModuleVolumeCard({ module, badge, editable = false, moduleEditable = false, onSaved }) {
+export default function ModuleVolumeCard({ module, badge, editable = false, moduleEditable = false, promotions = [], onSaved }) {
   const toast = useToast();
   const [volumes, setVolumes] = useState({});
   const [editingModule, setEditingModule] = useState(false);
+  const [promosOuvert, setPromosOuvert] = useState(false);
   const [moduleDraft, setModuleDraft] = useState({
     intitule: module.intitule || '',
     volume_cm: module.volume_cm || 0,
@@ -98,6 +100,8 @@ export default function ModuleVolumeCard({ module, badge, editable = false, modu
   const r = module.heures_restantes || {};
   const p = module.heures_programmees || {};
   const total = (module.volume_cm || 0) + (module.volume_td || 0) + (module.volume_tp || 0);
+  const promotionIds = Array.isArray(module.promotion_ids) ? module.promotion_ids.map(Number) : null;
+  const toutesPromotions = promotionIds !== null && promotionIds.length === 0;
 
   useEffect(() => {
     setVolumes(Object.fromEntries((module.volumes_par_groupe || []).map((group) => [
@@ -152,15 +156,30 @@ export default function ModuleVolumeCard({ module, badge, editable = false, modu
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
         <div>
           {badge && <span className="badge badge-primary">{badge}</span>}
+          {toutesPromotions && <span className="badge badge-accent" style={{ marginLeft: 6 }}>Toutes promotions</span>}
           <h3 style={{ fontSize: 15, fontWeight: 700, marginTop: 4 }}>{module.intitule}</h3>
           <p style={{ fontSize: 12, color: 'var(--muted)' }}>Durée d’une séance : <strong>{module.duree_seance} h</strong></p>
+          {promotionIds && promotionIds.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+              {promotionIds.map((id) => (
+                <span key={id} className="badge badge-neutral">
+                  {promotions.find((x) => Number(x.id) === id)?.nom || `Promotion ${id}`}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           <span className="badge badge-neutral">Total : {total} h</span>
           {moduleEditable && (
-            <button type="button" className="btn btn-sm btn-outline" onClick={() => setEditingModule((value) => !value)}>
-              {editingModule ? 'Fermer' : 'Modifier'}
-            </button>
+            <>
+              <button type="button" className="btn btn-sm btn-outline" onClick={() => setPromosOuvert(true)}>
+                Promotions
+              </button>
+              <button type="button" className="btn btn-sm btn-outline" onClick={() => setEditingModule((value) => !value)}>
+                {editingModule ? 'Fermer' : 'Modifier'}
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -233,6 +252,14 @@ export default function ModuleVolumeCard({ module, badge, editable = false, modu
           </section>
         );
       })}
+      {promosOuvert && (
+        <ModulePromotionsModal
+          module={module}
+          promotions={promotions}
+          onClose={() => setPromosOuvert(false)}
+          onSaved={onSaved}
+        />
+      )}
     </div>
   );
 }

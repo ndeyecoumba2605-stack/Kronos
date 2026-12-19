@@ -24,6 +24,7 @@ class ImportModules extends Importeur
             self::col('volume_td', true, 'Heures de TD', '10'),
             self::col('volume_tp', true, 'Heures de TP', '10'),
             self::col('duree_seance', true, 'Durée d’une séance en heures (entier)', '2'),
+            self::col('promotions', false, 'Noms des promotions qui suivent ce module, séparés par | (toutes si vide). Importez les promotions avant.', 'L2|L3'),
         ];
     }
 
@@ -51,6 +52,14 @@ class ImportModules extends Importeur
         if (! is_int($duree) || $duree < 1) {
             return $this->erreur('La durée d’une séance doit être un entier d’au moins 1 heure.');
         }
+        $promotionIds = [];
+        foreach ($this->liste($l, 'promotions') as $nomPromotion) {
+            $trouvees = DB::table('promotion')->where('filiere_id', $filiere->id)->whereRaw('LOWER(nom) = ?', [mb_strtolower($nomPromotion)])->pluck('id');
+            if ($trouvees->isEmpty()) {
+                return $this->erreur("Promotion inconnue dans cette filière : $nomPromotion.");
+            }
+            $promotionIds = array_merge($promotionIds, $trouvees->all());
+        }
         if (DB::table('module')->where('filiere_id', $filiere->id)->whereRaw('LOWER(intitule) = ?', [mb_strtolower($intitule)])->exists()) {
             return ['ignore' => 'Module déjà existant dans cette filière.'];
         }
@@ -62,10 +71,15 @@ class ImportModules extends Importeur
 
         return [
             'apercu' => ['filiere' => $filiere->code, 'intitule' => $intitule, 'volumes' => implode('/', $volumes)],
-            'ecrire' => fn () => Module::create([
-                'filiere_id' => $filiere->id, 'intitule' => $intitule, 'volume_cm' => $volumes[0], 'volume_td' => $volumes[1],
-                'volume_tp' => $volumes[2], 'duree_seance' => $duree,
-            ]),
+            'ecrire' => function () use ($filiere, $intitule, $volumes, $duree, $promotionIds) {
+                $module = Module::create([
+                    'filiere_id' => $filiere->id, 'intitule' => $intitule, 'volume_cm' => $volumes[0], 'volume_td' => $volumes[1],
+                    'volume_tp' => $volumes[2], 'duree_seance' => $duree,
+                ]);
+                foreach (array_unique($promotionIds) as $promotionId) {
+                    DB::table('module_promotion')->insertOrIgnore(['module_id' => $module->id, 'promotion_id' => $promotionId]);
+                }
+            },
         ];
     }
 }

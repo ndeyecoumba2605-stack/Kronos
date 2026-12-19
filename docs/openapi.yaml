@@ -1376,7 +1376,7 @@ paths:
       tags:
       - Import
       summary: Types de données importables (administrateur)
-      description: 'Réponse data, dans l ordre conseillé : type, libelle, description et colonnes (nom, requis, description, exemple). Ordre : utilisateurs (personnel), filieres, promotions, utilisateurs (étudiants), modules, habilitations, groupes, annees, periodes, salles, disponibilites. Les laboratoires reçoivent leurs filières autorisées par la colonne filieres_acces.'
+      description: 'Réponse data, dans l ordre conseillé : type, libelle, description et colonnes (nom, requis, description, exemple). Ordre : utilisateurs (personnel), filieres, promotions, etudiants, modules, modules_promotions, habilitations, groupes, annees, periodes, salles, disponibilites. Les laboratoires reçoivent leurs filières autorisées par la colonne filieres_acces.'
       responses:
         '200':
           description: OK
@@ -1389,7 +1389,7 @@ paths:
       required: true
       schema:
         type: string
-        enum: [utilisateurs, filieres, promotions, modules, habilitations, groupes, annees, periodes, salles, disponibilites]
+        enum: [utilisateurs, filieres, promotions, etudiants, modules, modules_promotions, habilitations, groupes, annees, periodes, salles, disponibilites]
     get:
       tags:
       - Import
@@ -1419,6 +1419,35 @@ paths:
           description: Réservé à l administrateur
         '422':
           description: Fichier invalide ou import refusé
+  /modules/{id}/promotions:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+    get:
+      tags:
+      - Structure
+      summary: Promotions qui suivent ce module
+      description: 'Réponse data : id, nom, annee. Liste vide = module ouvert à toutes les promotions de la filière.'
+      responses:
+        '200':
+          description: OK
+        '403':
+          description: Droit refusé
+    put:
+      tags:
+      - Structure
+      summary: Remplacer les promotions d un module
+      description: 'Corps promotion_ids (liste, vide pour ouvrir à toutes). Administrateur ou responsable de la filière. 422 si une promotion est d une autre filière ou a déjà des séances sur ce module. Une séance hors programme est refusée (422).'
+      responses:
+        '200':
+          description: Liste mise à jour
+        '403':
+          description: Droit refusé
+        '422':
+          description: Données invalides
   /periodes-calendrier:
     get:
       tags:
@@ -1741,7 +1770,7 @@ paths:
       - RESPONSABLE
       - ENSEIGNANT
       - ETUDIANT
-      description: 'Rôles autorisés : ADMINISTRATEUR, RESPONSABLE, ENSEIGNANT, ETUDIANT.'
+      description: 'Rôles autorisés : ADMINISTRATEUR, RESPONSABLE, ENSEIGNANT, ETUDIANT. Filtres : filiere_id, promotion_id, statut. Un étudiant ne reçoit que les emplois du temps de sa promotion (ou de toute sa filière).'
       parameters:
       - name: filiere_id
         in: query
@@ -1768,7 +1797,7 @@ paths:
       summary: Créer un emploi du temps (brouillon)
       x-roles:
       - RESPONSABLE (ses filières)
-      description: 'Rôles autorisés : RESPONSABLE (ses filières).'
+      description: 'Rôles autorisés : RESPONSABLE (ses filières). Corps : semestre, filiere_id, semaine_debut et promotion_id (facultatif : sans lui, l emploi du temps couvre toute la filière). Une promotion par filière et par semaine ; 422 si elle existe déjà ou si la promotion est d une autre filière. Les séances ajoutées reprennent la promotion de l emploi du temps.'
       requestBody:
         required: true
         content:

@@ -16,6 +16,7 @@ import { downloadErrorMessage, downloadResponse } from '../../services/download'
 import LienVisio from '../../components/ui/LienVisio';
 
 const nomComplet = (u) => (u ? [u.prenom, u.nom].filter(Boolean).join(' ') : '—');
+const nomPromotion = (promotions, id) => (promotions || []).find((p) => Number(p.id) === Number(id))?.nom;
 
 // Couleur de fond d'une case selon la disponibilité de l'enseignant affiché (à cette date précise).
 function fondDisponibilite(dispos, jourIdx, cr, date) {
@@ -36,26 +37,33 @@ export default function ResponsableEmploiDuTemps() {
   const [params, setParams] = useSearchParams();
   const [weekStart, setWeekStart] = useState(startOfWeek());
   const [promotionId, setPromotionId] = useState('');
+  const [filtrePromo, setFiltrePromo] = useState(''); // filtre de la liste : ?promotion_id=
   const [ensFiltre, setEnsFiltre] = useState('');
   const [nouvelle, setNouvelle] = useState(null); // { date, creneau }
   const [detail, setDetail] = useState(null);
   const [exportingPdf, setExportingPdf] = useState(false);
 
-  // Données de base : mes emplois du temps, salles, enseignants.
+  // Données de base : mes emplois du temps (filtrables par promotion), salles, enseignants, promotions de mes filières.
   const base = useApi(async () => {
     const [edts, salles, enseignants, filieres] = await Promise.all([
-      api.get('/emplois-du-temps'),
+      api.get('/emplois-du-temps', { params: filtrePromo ? { promotion_id: filtrePromo } : {} }),
       api.get('/salles'),
       api.get('/enseignants'),
       api.get('/filieres'),
     ]);
+    const filieresList = asList(filieres.data);
+    const miennes = filieresList.filter((f) => Number(f.responsable_id) === Number(user.id));
+    const promos = await Promise.all(
+      miennes.map((f) => api.get(`/filieres/${f.id}/promotions`).then((r) => asList(r.data)).catch(() => [])),
+    );
     return {
       edts: asList(edts.data),
       salles: asList(salles.data),
       enseignants: asList(enseignants.data),
-      filieres: asList(filieres.data),
+      filieres: filieresList,
+      promotions: promos.flat(),
     };
-  });
+  }, [filtrePromo, user.id]);
 
   const premierEdtDisponible = base.data?.edts.find((x) => String(x.id) !== String(deletedEdtId));
   const edtId = params.get('edt') || (premierEdtDisponible ? String(premierEdtDisponible.id) : '');
@@ -73,10 +81,16 @@ export default function ResponsableEmploiDuTemps() {
     [edt.data?.filiere_id],
   );
 
+  // Un emploi du temps concerne UNE promotion : on la verrouille. Sans promotion (anciens EDT), choix libre.
   useEffect(() => {
+    if (edt.data?.promotion_id) {
+      const cible = String(edt.data.promotion_id);
+      if (promotionId !== cible) setPromotionId(cible);
+      return;
+    }
     const list = promotions.data || [];
     if (list.length && !list.some((p) => String(p.id) === promotionId)) setPromotionId(String(list[0].id));
-  }, [promotions.data, promotionId]);
+  }, [promotions.data, promotionId, edt.data?.promotion_id]);
 
   // Au chargement d'un EDT : sa semaine (EDT hebdomadaire), sinon la semaine de sa prochaine séance.
   useEffect(() => {
@@ -91,6 +105,7 @@ export default function ResponsableEmploiDuTemps() {
     setWeekStart(startOfWeek(new Date(prochaine.debut)));
   }, [edt.data?.id]);
 
+  // Modules au programme de la promotion de l'EDT (+ modules sans promotion, visibles partout).
   const modules = useApi(
     () =>
       edt.data && promotionId
@@ -144,9 +159,14 @@ export default function ResponsableEmploiDuTemps() {
     return (
       <>
         <EmptyState
-          title="Aucun emploi du temps"
-          message="Créez un premier emploi du temps (brouillon) pour commencer à planifier."
-          action={<button type="button" className="btn btn-primary" onClick={() => setCreationOpen(true)}>+ Nouvel emploi du temps</button>}
+          title={filtrePromo ? 'Aucun emploi du temps pour cette promotion' : 'Aucun emploi du temps'}
+          message={filtrePromo ? 'Retirez le filtre ou créez un emploi du temps pour cette promotion.' : 'Créez un premier emploi du temps (brouillon) pour commencer à planifier.'}
+          action={(
+            <div className="row">
+              {filtrePromo && <button type="button" className="btn btn-outline" onClick={() => setFiltrePromo('')}>Retirer le filtre</button>}
+              <button type="button" className="btn btn-primary" onClick={() => setCreationOpen(true)}>+ Nouvel emploi du temps</button>
+            </div>
+          )}
         />
         {creationModal}
       </>
@@ -233,6 +253,7 @@ export default function ResponsableEmploiDuTemps() {
           <div className="row">
             <h1 style={{ fontSize: 19 }}>Constructeur d’emploi du temps — {filiere?.nom || '…'}</h1>
             {e && <span className={`badge ${publie ? 'badge-success' : 'badge-warning'}`}>{e.statut} • v{e.version}</span>}
+            {e && (e.promotion?.nom || promotion?.nom) && <span className="badge badge-primary">{e.promotion?.nom || promotion?.nom}</span>}
           </div>
           <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 3 }}>
             Fond de grille : <span style={{ color: '#166534', fontWeight: 600 }}>Vert = Dispo Présentiel</span> •{' '}
@@ -241,16 +262,32 @@ export default function ResponsableEmploiDuTemps() {
           </p>
         </div>
         <div className="row">
+          <select
+            className="select select-auto"
+            value={filtrePromo}
+            onChange={(ev) => { setFiltrePromo(ev.target.value); setParams({}); }}
+            title="Filtrer la liste par promotion"
+          >
+            <option value="">Toutes les promotions</option>
+            {base.data.promotions.map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
+          </select>
           <select className="select select-auto" value={edtId} onChange={(ev) => setParams({ edt: ev.target.value })}>
             {base.data.edts.map((x) => {
               const f = base.data.filieres.find((fi) => Number(fi.id) === Number(x.filiere_id));
               const quand = x.semaine_debut ? `Sem. du ${formatDate(lundiDepuis(x.semaine_debut))}` : x.semestre;
-              return <option key={x.id} value={x.id}>{f?.code || f?.nom || 'Filière'} — {quand} ({x.statut})</option>;
+              const promo = nomPromotion(base.data.promotions, x.promotion_id);
+              return <option key={x.id} value={x.id}>{f?.code || f?.nom || 'Filière'}{promo ? ` • ${promo}` : ''} — {quand} ({x.statut})</option>;
             })}
           </select>
-          <select className="select select-auto" value={promotionId} onChange={(ev) => setPromotionId(ev.target.value)}>
-            {(promotions.data || []).map((p) => <option key={p.id} value={p.id}>{p.nom} ({p.effectif} ét.)</option>)}
-          </select>
+          {e?.promotion_id ? (
+            <span className="badge badge-neutral">
+              {promotion?.nom || e.promotion?.nom}{promotion ? ` (${promotion.effectif} ét.)` : ''}
+            </span>
+          ) : (
+            <select className="select select-auto" value={promotionId} onChange={(ev) => setPromotionId(ev.target.value)}>
+              {(promotions.data || []).map((p) => <option key={p.id} value={p.id}>{p.nom} ({p.effectif} ét.)</option>)}
+            </select>
+          )}
           <button type="button" className="btn btn-outline" onClick={() => setCreationOpen(true)}>+ Nouvel emploi du temps</button>
           <button
             type="button"
@@ -292,36 +329,6 @@ export default function ResponsableEmploiDuTemps() {
       </div>
 
       {publie && <div className="alert alert-info">Cet emploi du temps est publié : il est en lecture seule. Les changements passent par les demandes des enseignants.</div>}
-
-      {modules.data?.length > 0 && (
-        <section className="card stack">
-          <div>
-            <h2 style={{ fontSize: 15, fontWeight: 700 }}>Suivi des volumes horaires par groupe</h2>
-            <p className="page-sub">Chaque groupe possède son propre quota ; les séances communes sont créditées une fois par groupe concerné.</p>
-          </div>
-          <div className="grid-2">
-            {modules.data.map((module) => (
-              <details key={module.id} className="card" style={{ padding: 12 }}>
-                <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{module.intitule}</summary>
-                {(module.volumes_par_groupe || []).map((group) => (
-                  <div key={group.groupe_id} style={{ borderTop: '1px solid var(--border)', marginTop: 10, paddingTop: 8 }}>
-                    <strong style={{ fontSize: 12 }}>{group.groupe_nom}</strong>
-                    <div className="grid-3" style={{ marginTop: 6 }}>
-                      {['cm', 'td', 'tp'].map((type) => (
-                        <div key={type} style={{ fontSize: 11, color: 'var(--muted)' }}>
-                          <strong>{type.toUpperCase()}</strong>
-                          <div>{group[`volume_${type}_programme`]} / {group[`volume_${type}_prevu`]} h</div>
-                          <div>{group[`volume_${type}_restant`]} h restantes</div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </details>
-            ))}
-          </div>
-        </section>
-      )}
 
       {!publie && nbEnAttente > 0 && (
         <div className="alert alert-warning">

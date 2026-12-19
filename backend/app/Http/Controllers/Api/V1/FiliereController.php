@@ -9,10 +9,10 @@ use App\Models\Module;
 use App\Models\User;
 use App\Models\Salle;
 use App\Models\Promotion;
-use App\Support\Api\ModulePayload;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use App\Support\Api\ModulePayload;
 
 class FiliereController extends Controller
 {
@@ -126,7 +126,13 @@ class FiliereController extends Controller
         $promotion = Promotion::where('filiere_id', $filiere->id)
             ->findOrFail($filters['promotion_id']);
 
+        // Les modules au programme de la promotion, plus ceux qui n'ont encore aucune promotion (ouverts à toutes).
+        // ?tous=1 : tous les modules de la filière, pour pouvoir les rattacher.
         $modules = Module::where('filiere_id', $filiere->id)
+            ->when(! $request->boolean('tous'), fn ($q) => $q->where(
+                fn ($w) => $w->whereIn('id', DB::table('module_promotion')->where('promotion_id', $promotion->id)->select('module_id'))
+                    ->orWhereNotIn('id', DB::table('module_promotion')->select('module_id'))
+            ))
             ->orderBy('intitule')
             ->get();
 
@@ -157,7 +163,14 @@ class FiliereController extends Controller
             'volume_td' => 'required|integer|min:0',
             'volume_tp' => 'required|integer|min:0',
             'duree_seance' => 'required|integer|min:1',
+            'promotion_ids' => 'sometimes|array',
+            'promotion_ids.*' => 'integer|distinct',
         ]);
+        $promotionIds = $data['promotion_ids'] ?? [];
+        unset($data['promotion_ids']);
+        if (array_diff($promotionIds, Promotion::where('filiere_id', $filiere->id)->pluck('id')->all()) !== []) {
+            return response()->json(['message' => 'Une promotion n’appartient pas à cette filière.'], 422);
+        }
 
         if (
             $data['volume_cm'] +
@@ -169,12 +182,19 @@ class FiliereController extends Controller
             ], 422);
         }
 
-        $module = Module::create([
-            ...$data,
-            'filiere_id' => $filiere->id,
-        ]);
+        $module = DB::transaction(function () use ($data, $filiere, $promotionIds) {
+            $module = Module::create([
+                ...$data,
+                'filiere_id' => $filiere->id,
+            ]);
+            foreach ($promotionIds as $promotionId) {
+                DB::table('module_promotion')->insert(['module_id' => $module->id, 'promotion_id' => $promotionId]);
+            }
 
-        return response()->json($module, 201);
+            return $module;
+        });
+
+        return response()->json($module->setAttribute('promotion_ids', array_values(array_map('intval', $promotionIds))), 201);
     }
 
     // 5. Autoriser des laboratoires pour une filière

@@ -13,8 +13,10 @@ final class ModulePayload
     public static function collection(Collection $modules, int $promotionId): array
     {
         $summaries = GroupVolumeAccounting::summaries($modules, $promotionId);
+        $liens = \Illuminate\Support\Facades\DB::table('module_promotion')->whereIn('module_id', $modules->pluck('id'))
+            ->get()->groupBy('module_id');
 
-        return $modules->map(function (Module $module) use ($summaries) {
+        return $modules->map(function (Module $module) use ($summaries, $liens) {
             $payload = $module->only([
                 'id',
                 'intitule',
@@ -29,6 +31,7 @@ final class ModulePayload
                 'heures_restantes' => ['cm' => 0, 'td' => 0, 'tp' => 0],
                 'heures_programmees' => ['cm' => 0, 'td' => 0, 'tp' => 0],
             ];
+            $payload['promotion_ids'] = $liens->get($module->id, collect())->pluck('promotion_id')->map(fn ($i) => (int) $i)->values()->all();
             $payload['volumes_par_groupe'] = $summary['volumes_par_groupe'];
             $payload['heures_restantes'] = $summary['heures_restantes'];
             $payload['heures_programmees'] = $summary['heures_programmees'];

@@ -13,9 +13,9 @@ const nomComplet = (u) => (u ? [u.prenom, u.nom].filter(Boolean).join(' ') : '�
 
 /**
  * Reconduction d'un emploi du temps hebdomadaire sur une ou plusieurs semaines.
- * Pour chaque semaine cible : création d'un brouillon, puis copie de chaque séance
- * décalée de N semaines. Chaque séance repasse par les contrôles de l'API
- * (conflits salle / enseignant / étudiants, volumes horaires, disponibilités).
+ * Pour chaque semaine cible : création d'un brouillon (même filière ET même promotion que la source),
+ * puis copie de chaque séance décalée de N semaines. Chaque séance repasse par les contrôles de l'API
+ * (conflits salle / enseignant / étudiants, volumes horaires, disponibilités, module au programme).
  */
 export default function ResponsableReconduire() {
   const { user } = useAuth();
@@ -29,9 +29,14 @@ export default function ResponsableReconduire() {
 
   const base = useApi(async () => {
     const [edts, filieres, enseignants] = await Promise.all([api.get('/emplois-du-temps'), api.get('/filieres'), api.get('/enseignants')]);
+    const miennes = asList(filieres.data).filter((f) => Number(f.responsable_id) === Number(user.id));
+    const promos = await Promise.all(
+      miennes.map((f) => api.get(`/filieres/${f.id}/promotions`).then((r) => asList(r.data)).catch(() => [])),
+    );
     return {
       edts: asList(edts.data),
-      filieres: asList(filieres.data).filter((f) => Number(f.responsable_id) === Number(user.id)),
+      filieres: miennes,
+      promotions: promos.flat(),
       enseignants: Object.fromEntries(asList(enseignants.data).map((u) => [Number(u.id), u])),
     };
   }, [user.id]);
@@ -39,12 +44,12 @@ export default function ResponsableReconduire() {
   const edtId = params.get('edt') || (base.data?.edts[0] ? String(base.data.edts[0].id) : '');
   const source = useApi(() => (edtId ? api.get(`/emplois-du-temps/${edtId}`).then((r) => r.data) : Promise.resolve(null)), [edtId]);
 
-  // Modules de la filière (toutes promotions) pour afficher les intitulés.
+  // Modules de la filière (toutes promotions, y compris ceux sans promotion) pour afficher les intitulés.
   const modules = useApi(async () => {
     if (!source.data) return {};
     const promos = asList((await api.get(`/filieres/${source.data.filiere_id}/promotions`)).data);
     const listes = await Promise.all(
-      promos.map((p) => api.get(`/filieres/${source.data.filiere_id}/modules`, { params: { promotion_id: p.id } }).then((r) => asList(r.data))),
+      promos.map((p) => api.get(`/filieres/${source.data.filiere_id}/modules`, { params: { promotion_id: p.id, tous: 1 } }).then((r) => asList(r.data))),
     );
     return Object.fromEntries(listes.flat().map((m) => [Number(m.id), m]));
   }, [source.data?.id]);
@@ -73,16 +78,21 @@ export default function ResponsableReconduire() {
   const libelleModule = (s) => modules.data?.[Number(s.module_id)]?.intitule || `Module ${s.module_id}`;
 
   async function trouverOuCreerEdt(lundi) {
+    // Même promotion que l'emploi du temps copié.
+    const promotionId = source.data.promotion_id || null;
     try {
       const { data } = await api.post('/emplois-du-temps', {
         semestre: source.data.semestre,
         filiere_id: source.data.filiere_id,
+        ...(promotionId ? { promotion_id: promotionId } : {}),
         semaine_debut: toISODate(lundi),
       });
       return { edt: data };
     } catch (err) {
-      // Un EDT existe déjà pour cette semaine : on le complète s'il est encore en brouillon.
-      const { data } = await api.get('/emplois-du-temps', { params: { filiere_id: source.data.filiere_id } });
+      // 422 : un EDT existe déjà pour cette promotion et cette semaine : on le complète s'il est encore en brouillon.
+      const { data } = await api.get('/emplois-du-temps', {
+        params: { filiere_id: source.data.filiere_id, ...(promotionId ? { promotion_id: promotionId } : {}) },
+      });
       const existant = asList(data).find((x) => x.semaine_debut && String(x.semaine_debut).slice(0, 10) === toISODate(lundi));
       if (existant && existant.statut === 'BROUILLON') return { edt: existant, existant: true };
       return { erreur: existant ? 'Un emploi du temps déjà publié existe pour cette semaine.' : apiErrorMessage(err) };
@@ -153,12 +163,13 @@ export default function ResponsableReconduire() {
 
   const e = source.data;
   const filiere = base.data.filieres.find((f) => Number(f.id) === Number(e?.filiere_id));
+  const nomPromo = (id) => base.data.promotions.find((p) => Number(p.id) === Number(id))?.nom;
 
   return (
     <>
       <PageHeader
         title="Reconduire l’emploi du temps"
-        subtitle="Copie les séances d’une semaine sur les semaines suivantes. Chaque séance est revérifiée : conflits de salle, d’enseignant et d’étudiants, volumes CM / TD / TP, disponibilités."
+        subtitle="Copie les séances d’une semaine sur les semaines suivantes, pour la même promotion. Chaque séance est revérifiée : conflits de salle, d’enseignant et d’étudiants, volumes CM / TD / TP, disponibilités."
       >
         <button type="button" className="btn btn-primary" disabled={enCours || !seancesSource.length || !premiereCible} onClick={reconduire}>
           {enCours ? 'Reconduction en cours…' : 'Appliquer la reconduction'}
@@ -172,9 +183,11 @@ export default function ResponsableReconduire() {
             {base.data.edts.map((x) => {
               const f = base.data.filieres.find((fi) => Number(fi.id) === Number(x.filiere_id));
               const quand = x.semaine_debut ? `Sem. du ${formatDate(lundiDepuis(x.semaine_debut))}` : x.semestre;
-              return <option key={x.id} value={x.id}>{f?.code || f?.nom || 'Filière'} — {quand} ({x.statut})</option>;
+              const promo = nomPromo(x.promotion_id);
+              return <option key={x.id} value={x.id}>{f?.code || f?.nom || 'Filière'}{promo ? ` • ${promo}` : ''} — {quand} ({x.statut})</option>;
             })}
           </select>
+          {e?.promotion && <span className="badge badge-primary" style={{ alignSelf: 'flex-start' }}>Promotion : {e.promotion.nom}</span>}
           {e?.semaine_debut ? (
             <p style={{ fontSize: 13, fontWeight: 600 }}>{libelleSemaine(semaineSource)}</p>
           ) : (

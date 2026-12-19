@@ -14,6 +14,7 @@ use App\Models\Promotion;
 use App\Models\Salle;
 use App\Models\User;
 use App\Support\Api\CalendrierScolaire;
+use App\Support\Api\ProgrammeModules;
 use App\Support\Api\PropositionAutomatique;
 use App\Support\Api\TeacherAssignment;
 use App\Support\Api\SeancePayload;
@@ -54,6 +55,9 @@ class EmploiDuTempsController extends Controller
         if ($request->filled('filiere_id')) {
             $query->where('filiere_id', $request->filiere_id);
         }
+        if ($request->filled('promotion_id')) {
+            $query->where('promotion_id', $request->promotion_id);
+        }
         if ($user->role === 'RESPONSABLE') {
             $query->whereHas('filiere', function ($q) use ($user) {
                 $q->where('responsable_id', $user->id);
@@ -61,7 +65,8 @@ class EmploiDuTempsController extends Controller
         } elseif ($user->role === 'ETUDIANT') {
             $promotion = Promotion::with('filiere')->find($user->promotion_id);
             abort_if(!$promotion, 422, 'Aucune promotion n’est affectée à cet étudiant.');
-            $query->where('filiere_id', $promotion->filiere_id);
+            $query->where('filiere_id', $promotion->filiere_id)
+                ->where(fn ($q) => $q->whereNull('promotion_id')->orWhere('promotion_id', $promotion->id));
         }
         return response()->json($query->orderByDesc('created_at')->get());
     }
@@ -74,6 +79,7 @@ class EmploiDuTempsController extends Controller
         $data = $request->validate([
             'semestre' => ['required', 'string', 'max:20'],
             'filiere_id' => ['required', 'integer', 'exists:filiere,id'],
+            'promotion_id' => ['nullable', 'integer', 'exists:promotion,id'],
             // Emploi du temps hebdomadaire : n'importe quel jour de la semaine, ramené au lundi
             'semaine_debut' => ['nullable', 'date'],
         ]);
@@ -84,21 +90,30 @@ class EmploiDuTempsController extends Controller
         if (!$filiere) {
             return response()->json(['message' => 'Vous ne pouvez pas créer un emploi du temps pour cette filière.'], 403);
         }
+        $promotionId = $data['promotion_id'] ?? null;
+        if ($promotionId && ! Promotion::where('id', $promotionId)->where('filiere_id', $data['filiere_id'])->exists()) {
+            return response()->json(['message' => 'Cette promotion n’appartient pas à la filière choisie.'], 422);
+        }
         if (
             $semaineDebut
-            && EmploiDuTemps::where('filiere_id', $data['filiere_id'])->whereDate('semaine_debut', $semaineDebut)->exists()
+            && EmploiDuTemps::where('filiere_id', $data['filiere_id'])->whereDate('semaine_debut', $semaineDebut)
+                ->when($promotionId, fn ($q) => $q->where('promotion_id', $promotionId), fn ($q) => $q->whereNull('promotion_id'))
+                ->exists()
         ) {
-            return response()->json(['message' => 'Un emploi du temps existe déjà pour cette filière et cette semaine.'], 422);
+            return response()->json(['message' => $promotionId
+                ? 'Un emploi du temps existe déjà pour cette promotion et cette semaine.'
+                : 'Un emploi du temps existe déjà pour cette filière et cette semaine.'], 422);
         }
         $emploi = EmploiDuTemps::create([
             'semestre' => $data['semestre'],
             'semaine_debut' => $semaineDebut,
             'filiere_id' => $data['filiere_id'],
+            'promotion_id' => $promotionId,
             'statut' => 'BROUILLON',
             'version' => 1,
             'date_publication' => null,
         ]);
-        return response()->json($emploi, 201);
+        return response()->json($emploi->load('promotion:id,nom,annee'), 201);
     }
     public function show(Request $request, int $id)
     {
@@ -108,6 +123,7 @@ class EmploiDuTempsController extends Controller
         }
         $emploi = EmploiDuTemps::with([
             'filiere',
+            'promotion:id,nom,annee',
             'seances.module',
             'seances.enseignant',
             'seances.salle',
@@ -128,6 +144,11 @@ class EmploiDuTempsController extends Controller
                 403,
                 'Cet emploi du temps ne correspond pas à votre filière.'
             );
+            abort_if(
+                $emploi->promotion_id && (int) $emploi->promotion_id !== (int) $promotion->id,
+                403,
+                'Cet emploi du temps concerne une autre promotion.'
+            );
         }
         $payload = $emploi->only([
             'id',
@@ -136,8 +157,10 @@ class EmploiDuTempsController extends Controller
             'version',
             'date_publication',
             'filiere_id',
+            'promotion_id',
             'semaine_debut',
         ]);
+        $payload['promotion'] = $emploi->promotion;
         $seances = $emploi->seances;
         if ($user->role === 'ETUDIANT') {
             $groupeIds = $user->groupes()->pluck('groupe.id');
@@ -295,6 +318,9 @@ class EmploiDuTempsController extends Controller
         if ($emploi->statut !== 'BROUILLON') {
             return response()->json(['message' => 'Impossible de modifier un emploi du temps déjà publié.'], 422);
         }
+        if ($emploi->promotion_id && ! $request->filled('promotion_id')) {
+            $request->merge(['promotion_id' => $emploi->promotion_id]);
+        }
         $data = $request->validate([
             'module_id' => ['required', 'integer', 'exists:module,id'],
             'enseignant_id' => ['required', 'integer', 'exists:utilisateur,id'],
@@ -320,6 +346,10 @@ class EmploiDuTempsController extends Controller
             return response()->json(['message' => 'Ce module ne correspond pas à la filière de cet emploi du temps.'], 422);
         }
         $promotion = Promotion::findOrFail($data['promotion_id']);
+        if ($emploi->promotion_id && (int) $emploi->promotion_id !== (int) $promotion->id) {
+            return response()->json(['message' => 'Cet emploi du temps concerne une autre promotion.'], 422);
+        }
+        ProgrammeModules::verifier((int) $data['module_id'], (int) $promotion->id);
         if ($promotion->filiere_id != $emploi->filiere_id) {
             return response()->json(['message' => 'Cette promotion ne correspond pas à la filière de cet emploi du temps.'], 422);
         }
@@ -496,6 +526,9 @@ class EmploiDuTempsController extends Controller
             return response()->json(['message' => 'Impossible de modifier un emploi du temps déjà publié.'], 422);
         }
 
+        if ($emploi->promotion_id && ! $request->filled('promotion_id')) {
+            $request->merge(['promotion_id' => $emploi->promotion_id]);
+        }
         $data = $request->validate([
             'module_id' => ['required', 'integer', 'exists:module,id'],
             'enseignant_id' => ['required', 'integer', 'exists:utilisateur,id'],
@@ -514,6 +547,10 @@ class EmploiDuTempsController extends Controller
 
         $module = Module::findOrFail($data['module_id']);
         $promotion = Promotion::findOrFail($data['promotion_id']);
+        if ($emploi->promotion_id && (int) $emploi->promotion_id !== (int) $promotion->id) {
+            return response()->json(['message' => 'Cet emploi du temps concerne une autre promotion.'], 422);
+        }
+        ProgrammeModules::verifier((int) $data['module_id'], (int) $promotion->id);
         $enseignant = User::findOrFail($data['enseignant_id']);
         if (array_key_exists('groupe_ids', $data) && !empty($data['groupe_id'])) {
             return response()->json(['message' => 'Utilisez soit groupe_ids, soit groupe_id, mais pas les deux.'], 422);

@@ -16,7 +16,8 @@ class EmploiDuTemps extends Model
         'statut',
         'version',
         'date_publication',
-        'filiere_id'
+        'filiere_id',
+        'promotion_id',
     ];
 
     protected function casts(): array
@@ -32,6 +33,11 @@ class EmploiDuTemps extends Model
     public function filiere(): BelongsTo
     {
         return $this->belongsTo(Filiere::class, 'filiere_id');
+    }
+
+    public function promotion(): BelongsTo
+    {
+        return $this->belongsTo(Promotion::class, 'promotion_id');
     }
 
     public function seances(): HasMany

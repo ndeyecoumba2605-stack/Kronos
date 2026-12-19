@@ -10,6 +10,7 @@ class Registre
         ImportFilieres::class,
         ImportPromotions::class,
         ImportModules::class,
+        ImportModulesPromotions::class,
         ImportHabilitations::class,
         ImportGroupes::class,
         ImportAnnees::class,
