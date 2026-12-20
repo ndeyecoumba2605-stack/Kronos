@@ -16,12 +16,9 @@ const TYPES = [
  * Création d'une séance avec contrôle en direct :
  * volumes CM/TD/TP, disponibilité et modalité de l'enseignant, salles libres.
  * Les conflits définitifs (salle, enseignant, étudiants) sont vérifiés par l'API (409).
- * La promotion est celle de l'emploi du temps ; les modules viennent de son programme.
  */
 export default function NouvelleSeanceModal({ edt, promotion, date, creneau, modules, groupes, enseignantParDefaut, dispos, onClose, onCreated }) {
   const toast = useToast();
-  // La séance reprend la promotion de l'emploi du temps : aucun choix proposé ici.
-  const promotionId = Number(edt?.promotion_id || promotion?.id);
   const [form, setForm] = useState({
     module_id: modules[0] ? String(modules[0].id) : '',
     type_seance: 'CM',
@@ -138,7 +135,7 @@ export default function NouvelleSeanceModal({ edt, promotion, date, creneau, mod
     if (edt?.filiere_id) params.filiere_id = edt.filiere_id;
     if (form.groupe_ids.length) {
       params.groupe_ids = form.groupe_ids;
-      params.promotion_id = promotionId;
+      params.promotion_id = promotion.id;
       params.module_id = module.id;
     } else if (promotion?.effectif > 0) {
       params.effectif = promotion.effectif;
@@ -194,7 +191,7 @@ export default function NouvelleSeanceModal({ edt, promotion, date, creneau, mod
     const body = {
       module_id: Number(form.module_id),
       enseignant_id: Number(form.enseignant_id),
-      promotion_id: promotionId,
+      promotion_id: Number(promotion.id),
       type_seance: form.type_seance,
       en_ligne: enLigne,
       salle_id: enLigne ? null : Number(form.salle_id) || null,
@@ -242,7 +239,6 @@ export default function NouvelleSeanceModal({ edt, promotion, date, creneau, mod
         setVersionHabilites((v) => v + 1);
         return;
       }
-      // 422 module hors programme (« Ce module n'est pas au programme de cette promotion ») : message tel quel.
       const conflits = err?.response?.data?.conflits;
       setErreurs(Array.isArray(conflits) && conflits.length ? conflits.map((c) => c.message) : [apiErrorMessage(err)]);
     } finally {
@@ -290,18 +286,13 @@ export default function NouvelleSeanceModal({ edt, promotion, date, creneau, mod
   }
 
   return (
-    <Modal open onClose={onClose} title="Nouvelle séance" subtitle={`${JOURS[dayIndex(date)]} ${formatDate(date)} • ${creneau.debut} (durée ${duree} h) • ${promotion?.nom || edt?.promotion?.nom || ''}`} width={620}>
+    <Modal open onClose={onClose} title="Nouvelle séance" subtitle={`${JOURS[dayIndex(date)]} ${formatDate(date)} • ${creneau.debut} (durée ${duree} h) • ${promotion?.nom || ''}`} width={620}>
       <form className="form" onSubmit={soumettre}>
-        {modules.length === 0 && (
-          <div className="alert alert-error">
-            Aucun module n’est au programme de {promotion?.nom || 'cette promotion'}. Rattachez-en dans <Link to="/responsable/modules">Modules (CM / TD / TP)</Link>.
-          </div>
-        )}
         <div className="grid-2">
           <div>
             <label className="label">Module</label>
             <select className="select" required value={form.module_id} onChange={(e) => setForm({ ...form, module_id: e.target.value })}>
-              {modules.map((m) => <option key={m.id} value={m.id}>{m.intitule}</option>)}
+              {modules.map((m) => <option key={m.id} value={m.id}>{m.semestre ? `[${m.semestre}] ` : ''}{m.intitule}</option>)}
             </select>
           </div>
           <div>
@@ -374,7 +365,7 @@ export default function NouvelleSeanceModal({ edt, promotion, date, creneau, mod
           </div>
         )}
 
-        {habilites?.length === 0 && modules.length > 0 && (
+        {habilites?.length === 0 && (
           <div className="alert alert-error">
             {erreurHabilites || (
               <>

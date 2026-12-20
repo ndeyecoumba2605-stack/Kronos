@@ -24,6 +24,7 @@ final class ModulePayload
                 'volume_td',
                 'volume_tp',
                 'duree_seance',
+                'semestre',
                 'filiere_id',
             ]);
             $summary = $summaries[$module->id] ?? [
@@ -49,6 +50,7 @@ final class ModulePayload
             'volume_td',
             'volume_tp',
             'duree_seance',
+            'semestre',
             'filiere_id',
         ]);
         if ($warning !== null) {

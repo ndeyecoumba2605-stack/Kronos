@@ -10,6 +10,9 @@ class ImportDisponibilites extends Importeur
 {
     private const JOURS = ['lundi' => 1, 'mardi' => 2, 'mercredi' => 3, 'jeudi' => 4, 'vendredi' => 5, 'samedi' => 6, 'dimanche' => 7];
 
+    /** Créneaux de la grille (mêmes valeurs que CRENEAUX dans frontend/src/utils/dates.js). */
+    private const CRENEAUX = [['08:00', '10:00'], ['10:00', '12:00'], ['14:00', '16:00'], ['16:00', '18:00']];
+
     private array $vues = [];
 
     private array $periodes = [];
@@ -20,7 +23,7 @@ class ImportDisponibilites extends Importeur
 
     public static function description(): string
     {
-        return 'Une ligne par créneau hebdomadaire (DISPONIBLE : jour, heures, modalité) ou par période d’absence (INDISPONIBLE : dates et motif). Sans disponibilité déclarée, la séance est envoyée à l’enseignant pour confirmation.';
+        return 'Une ligne par plage hebdomadaire (DISPONIBLE : jour, heures, modalité), découpée automatiquement en créneaux de 2 h (08-10, 10-12, 14-16, 16-18), ou par période d’absence (INDISPONIBLE : dates et motif). Sans disponibilité déclarée, la séance est envoyée à l’enseignant pour confirmation.';
     }
 
     public static function colonnes(): array
@@ -36,6 +39,12 @@ class ImportDisponibilites extends Importeur
             self::col('date_fin', false, 'INDISPONIBLE : dernier jour ; DISPONIBLE : fin de validité (facultatif)', ''),
             self::col('motif', false, 'INDISPONIBLE : raison (obligatoire)', 'Mission'),
         ];
+    }
+
+    /** Créneaux de la grille entièrement contenus dans la plage [début, fin]. */
+    private static function creneauxCouverts(string $debut, string $fin): array
+    {
+        return array_values(array_filter(self::CRENEAUX, fn ($c) => $c[0] >= $debut && $c[1] <= $fin));
     }
 
     protected function analyser(array $l, int $numero): array
@@ -74,14 +83,24 @@ class ImportDisponibilites extends Importeur
             if (! in_array($modalite, ['PRESENTIEL', 'EN_LIGNE', 'LES_DEUX'], true)) {
                 return $this->erreur('Modalité invalide : PRESENTIEL, EN_LIGNE ou LES_DEUX.');
             }
-            $donnees = [
+            $creneaux = self::creneauxCouverts($debut, $fin);
+            if (! $creneaux) {
+                return $this->erreur('Aucun créneau complet dans cette plage (créneaux : 08:00-10:00, 10:00-12:00, 14:00-16:00, 16:00-18:00).');
+            }
+
+            $lignes = array_map(fn ($c) => [
                 'enseignant_id' => $enseignant->id, 'nature' => 'DISPONIBLE', 'modalite' => $modalite, 'jour_semaine' => $jour,
-                'heure_debut' => $debut, 'heure_fin' => $fin, 'date_debut' => $dateDebut ?: null, 'date_fin' => $dateFin ?: null, 'motif' => null,
-            ];
-            $existe = DB::table('disponibilite')->where('enseignant_id', $enseignant->id)->where('nature', 'DISPONIBLE')
-                ->where('modalite', $modalite)->where('jour_semaine', $jour)->whereRaw("to_char(heure_debut, 'HH24:MI') = ?", [$debut])
-                ->whereRaw("to_char(heure_fin, 'HH24:MI') = ?", [$fin])->exists();
+                'heure_debut' => $c[0], 'heure_fin' => $c[1], 'date_debut' => $dateDebut ?: null, 'date_fin' => $dateFin ?: null, 'motif' => null,
+            ], $creneaux);
+
+            // Déjà existant seulement si TOUS les créneaux de la plage existent.
+            $existe = collect($creneaux)->every(fn ($c) => DB::table('disponibilite')
+                ->where('enseignant_id', $enseignant->id)->where('nature', 'DISPONIBLE')
+                ->where('modalite', $modalite)->where('jour_semaine', $jour)
+                ->whereRaw("to_char(heure_debut, 'HH24:MI') = ?", [$c[0]])
+                ->whereRaw("to_char(heure_fin, 'HH24:MI') = ?", [$c[1]])->exists());
             $cle = implode('|', [$enseignant->id, 'D', $modalite, $jour, $debut, $fin]);
+            $detail = $jour." $debut-$fin (".count($creneaux).' créneau'.(count($creneaux) > 1 ? 'x' : '').')';
         } else {
             if (! is_string($dateDebut) || ! is_string($dateFin)) {
                 return $this->erreur('Une indisponibilité demande date_debut et date_fin.');
@@ -89,10 +108,10 @@ class ImportDisponibilites extends Importeur
             if ($motif === null || mb_strlen($motif) > 255) {
                 return $this->erreur('Le motif est obligatoire pour une indisponibilité (255 caractères au plus).');
             }
-            $donnees = [
+            $lignes = [[
                 'enseignant_id' => $enseignant->id, 'nature' => 'INDISPONIBLE', 'modalite' => null, 'jour_semaine' => null,
                 'heure_debut' => $debut, 'heure_fin' => $fin, 'date_debut' => $dateDebut, 'date_fin' => $dateFin, 'motif' => $motif,
-            ];
+            ]];
             $existe = DB::table('disponibilite')->where('enseignant_id', $enseignant->id)->where('nature', 'INDISPONIBLE')
                 ->whereDate('date_debut', '<=', $dateFin)->whereDate('date_fin', '>=', $dateDebut)->exists();
             foreach ($this->periodes[$enseignant->id] ?? [] as [$d, $f, $ligne]) {
@@ -102,6 +121,7 @@ class ImportDisponibilites extends Importeur
             }
             $this->periodes[$enseignant->id][] = [$dateDebut, $dateFin, $numero];
             $cle = null;
+            $detail = "$dateDebut → $dateFin";
         }
 
         if ($existe) {
@@ -115,9 +135,12 @@ class ImportDisponibilites extends Importeur
         }
 
         return [
-            'apercu' => ['enseignant' => $enseignant->email, 'nature' => $nature, 'detail' => $nature === 'DISPONIBLE'
-                ? ($donnees['jour_semaine']." $debut-$fin") : "$dateDebut → $dateFin"],
-            'ecrire' => fn () => Disponibilite::create($donnees),
+            'apercu' => ['enseignant' => $enseignant->email, 'nature' => $nature, 'detail' => $detail],
+            'ecrire' => function () use ($lignes) {
+                foreach ($lignes as $ligne) {
+                    Disponibilite::create($ligne);
+                }
+            },
         ];
     }
 }

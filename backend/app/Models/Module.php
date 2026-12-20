@@ -16,6 +16,7 @@ class Module extends Model
         'volume_td',
         'volume_tp',
         'duree_seance',
+        'semestre',
         'filiere_id'
     ];
 

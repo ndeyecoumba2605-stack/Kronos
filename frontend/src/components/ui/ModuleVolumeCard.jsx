@@ -104,6 +104,8 @@ function PromotionsDuModule({ module, peutModifier }) {
   );
 }
 
+export const SEMESTRES = ['S1', 'S2', 'S3', 'S4', 'S5', 'S6'];
+
 function VolumeBlock({ label, hint, total, heuresProgrammees, restant }) {
   if (!total) return null;
   const programmePlanifie = Math.max(0, Number(heuresProgrammees ?? 0));
@@ -139,6 +141,7 @@ export default function ModuleVolumeCard({ module, badge, editable = false, modu
     volume_td: module.volume_td || 0,
     volume_tp: module.volume_tp || 0,
     duree_seance: module.duree_seance || 1,
+    semestre: module.semestre || '',
   });
   const r = module.heures_restantes || {};
   const p = module.heures_programmees || {};
@@ -159,6 +162,7 @@ export default function ModuleVolumeCard({ module, badge, editable = false, modu
       volume_td: module.volume_td || 0,
       volume_tp: module.volume_tp || 0,
       duree_seance: module.duree_seance || 1,
+      semestre: module.semestre || '',
     });
   }, [module]);
 
@@ -171,6 +175,7 @@ export default function ModuleVolumeCard({ module, badge, editable = false, modu
         volume_td: Number(moduleDraft.volume_td),
         volume_tp: Number(moduleDraft.volume_tp),
         duree_seance: Number(moduleDraft.duree_seance),
+        semestre: moduleDraft.semestre || null,
       });
       toast('Module modifié', moduleDraft.intitule, 'success');
       setEditingModule(false);
@@ -197,6 +202,7 @@ export default function ModuleVolumeCard({ module, badge, editable = false, modu
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
         <div>
           {badge && <span className="badge badge-primary">{badge}</span>}
+          {module.semestre && <span className="badge badge-warning" style={{ marginLeft: 6 }}>{module.semestre}</span>}
           <h3 style={{ fontSize: 15, fontWeight: 700, marginTop: 4 }}>{module.intitule}</h3>
           <p style={{ fontSize: 12, color: 'var(--muted)' }}>Durée d’une séance : <strong>{module.duree_seance} h</strong></p>
         </div>
@@ -212,6 +218,13 @@ export default function ModuleVolumeCard({ module, badge, editable = false, modu
       {editingModule && (
         <form className="form" onSubmit={enregistrerModule}>
           <div><label className="label">Intitulé</label><input className="input" required value={moduleDraft.intitule} onChange={(event) => setModuleDraft({ ...moduleDraft, intitule: event.target.value })} /></div>
+          <div>
+            <label className="label">Semestre</label>
+            <select className="select" value={moduleDraft.semestre} onChange={(event) => setModuleDraft({ ...moduleDraft, semestre: event.target.value })}>
+              <option value="">Non précisé</option>
+              {SEMESTRES.map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </div>
           <div className="grid-4">
             {[['volume_cm', 'Volume CM (h)'], ['volume_td', 'Volume TD (h)'], ['volume_tp', 'Volume TP (h)'], ['duree_seance', 'Durée séance (h)']].map(([key, label]) => (
               <div key={key}>

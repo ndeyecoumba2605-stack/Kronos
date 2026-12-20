@@ -5,7 +5,7 @@ import { useApi } from '../../hooks/useApi';
 import { useToast } from '../../components/ui/Toast';
 import Modal from '../../components/ui/Modal';
 import { EmptyState, ErrorState, Loader } from '../../components/ui/States';
-import ModuleVolumeCard from '../../components/ui/ModuleVolumeCard';
+import ModuleVolumeCard, { SEMESTRES } from '../../components/ui/ModuleVolumeCard';
 import ModuleEnseignantsModal from '../../components/ui/ModuleEnseignantsModal';
 
 /**
@@ -20,10 +20,11 @@ export default function ModulesParFiliere({ onlyMine = false }) {
   const [open, setOpen] = useState(false);
   // Par défaut, seuls les modules de la promotion choisie ; « tous » affiche la filière entière.
   const [tous, setTous] = useState(false);
+  const [semestre, setSemestre] = useState(''); // filtre : '' = tous les semestres
   const [promotionsCochees, setPromotionsCochees] = useState([]);
   // Module tout juste créé : on enchaîne sur le rattachement des enseignants.
   const [moduleARattacher, setModuleARattacher] = useState(null);
-  const [form, setForm] = useState({ intitule: '', volume_cm: 0, volume_td: 0, volume_tp: 0, duree_seance: 2 });
+  const [form, setForm] = useState({ intitule: '', volume_cm: 0, volume_td: 0, volume_tp: 0, duree_seance: 2, semestre: '' });
 
   const filieres = useApi(async () => {
     const list = asList((await api.get('/filieres')).data);
@@ -62,17 +63,26 @@ export default function ModulesParFiliere({ onlyMine = false }) {
         volume_td: Number(form.volume_td),
         volume_tp: Number(form.volume_tp),
         duree_seance: Number(form.duree_seance),
+        semestre: form.semestre || null,
         promotion_ids: promotionsCochees,
       });
       toast('Module ajouté', `${form.intitule} : rattachez maintenant ses enseignants.`, 'success');
       setOpen(false);
       if (cree?.id) setModuleARattacher(cree);
-      setForm({ intitule: '', volume_cm: 0, volume_td: 0, volume_tp: 0, duree_seance: 2 });
+      setForm({ intitule: '', volume_cm: 0, volume_td: 0, volume_tp: 0, duree_seance: 2, semestre: '' });
       modules.reload();
     } catch (err) {
       toast('Erreur', apiErrorMessage(err), 'error');
     }
   }
+
+  // Le serveur trie par semestre ; on regroupe pour que la liste reste lisible.
+  const visibles = (modules.data || []).filter((m) => !semestre || (semestre === 'AUCUN' ? !m.semestre : m.semestre === semestre));
+  const groupes = [...new Set(visibles.map((m) => m.semestre || 'AUCUN'))].map((cle) => ({
+    cle,
+    titre: cle === 'AUCUN' ? 'Semestre non précisé' : `Semestre ${cle}`,
+    modules: visibles.filter((m) => (m.semestre || 'AUCUN') === cle),
+  }));
 
   if (filieres.loading) return <Loader />;
   if (filieres.error) return <ErrorState error={filieres.error} onRetry={filieres.reload} />;
@@ -90,6 +100,11 @@ export default function ModulesParFiliere({ onlyMine = false }) {
           <select className="select select-auto" value={promotionId} onChange={(e) => setPromotionId(e.target.value)} disabled={!promotions.data?.length}>
             {(promotions.data || []).map((p) => <option key={p.id} value={p.id}>{p.nom} ({p.annee})</option>)}
             {!promotions.data?.length && <option value="">Aucune promotion</option>}
+          </select>
+          <select className="select select-auto" value={semestre} onChange={(e) => setSemestre(e.target.value)}>
+            <option value="">Tous les semestres</option>
+            {SEMESTRES.map((s) => <option key={s} value={s}>{s}</option>)}
+            <option value="AUCUN">Sans semestre</option>
           </select>
         </div>
         <label className="row" style={{ gap: 6, fontSize: 13, cursor: 'pointer' }}>
@@ -109,20 +124,26 @@ export default function ModulesParFiliere({ onlyMine = false }) {
       {modules.loading && <Loader />}
       {modules.error && <ErrorState error={modules.error} onRetry={modules.reload} />}
       {modules.data && !modules.data.length && <EmptyState title="Aucun module" message={promotionId ? 'Cette filière n’a pas encore de module.' : 'Ajoutez une promotion pour voir les volumes.'} />}
-      {modules.data && modules.data.length > 0 && (
-        <div className="grid-2">
-          {modules.data.map((m) => (
-            <ModuleVolumeCard
-              key={m.id}
-              module={m}
-              badge={`Module n° ${m.id}`}
-              editable={onlyMine && user.role === 'RESPONSABLE'}
-              moduleEditable={user.role === 'ADMINISTRATEUR' || (onlyMine && user.role === 'RESPONSABLE')}
-              onSaved={modules.reload}
-            />
-          ))}
-        </div>
-      )}
+      {modules.data && modules.data.length > 0 && visibles.length === 0 && <EmptyState title="Aucun module" message="Aucun module pour ce semestre." />}
+      {groupes.map((g) => (
+        <section key={g.cle} style={{ marginTop: 18 }}>
+          <h2 style={{ fontSize: 15, fontWeight: 700, marginBottom: 10 }}>
+            {g.titre} <span className="badge badge-neutral" style={{ marginLeft: 6 }}>{g.modules.length} module(s)</span>
+          </h2>
+          <div className="grid-2">
+            {g.modules.map((m) => (
+              <ModuleVolumeCard
+                key={m.id}
+                module={m}
+                badge={`Module n° ${m.id}`}
+                editable={onlyMine && user.role === 'RESPONSABLE'}
+                moduleEditable={user.role === 'ADMINISTRATEUR' || (onlyMine && user.role === 'RESPONSABLE')}
+                onSaved={modules.reload}
+              />
+            ))}
+          </div>
+        </section>
+      ))}
 
       {moduleARattacher && (
         <ModuleEnseignantsModal
@@ -135,6 +156,13 @@ export default function ModulesParFiliere({ onlyMine = false }) {
       <Modal open={open} onClose={() => setOpen(false)} title="Ajouter un module" subtitle="Volumes horaires distincts CM / TD / TP.">
         <form className="form" onSubmit={ajouterModule}>
           <div><label className="label">Intitulé</label><input className="input" required value={form.intitule} onChange={(e) => setForm({ ...form, intitule: e.target.value })} /></div>
+          <div>
+            <label className="label">Semestre</label>
+            <select className="select" value={form.semestre} onChange={(e) => setForm({ ...form, semestre: e.target.value })}>
+              <option value="">Non précisé</option>
+              {SEMESTRES.map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </div>
           <div className="grid-4">
             {[['volume_cm', 'Volume CM (h)'], ['volume_td', 'Volume TD (h)'], ['volume_tp', 'Volume TP (h)'], ['duree_seance', 'Durée séance (h)']].map(([k, l]) => (
               <div key={k}><label className="label">{l}</label><input className="input" type="number" min={k === 'duree_seance' ? 1 : 0} required value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} /></div>

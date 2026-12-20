@@ -9,10 +9,10 @@ use App\Models\Module;
 use App\Models\User;
 use App\Models\Salle;
 use App\Models\Promotion;
+use App\Support\Api\ModulePayload;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
-use App\Support\Api\ModulePayload;
 
 class FiliereController extends Controller
 {
@@ -133,6 +133,9 @@ class FiliereController extends Controller
                 fn ($w) => $w->whereIn('id', DB::table('module_promotion')->where('promotion_id', $promotion->id)->select('module_id'))
                     ->orWhereNotIn('id', DB::table('module_promotion')->select('module_id'))
             ))
+            ->when($request->filled('semestre'), fn ($q) => $q->where('semestre', strtoupper((string) $request->input('semestre'))))
+            ->orderByRaw('semestre IS NULL')
+            ->orderBy('semestre')
             ->orderBy('intitule')
             ->get();
 
@@ -163,6 +166,7 @@ class FiliereController extends Controller
             'volume_td' => 'required|integer|min:0',
             'volume_tp' => 'required|integer|min:0',
             'duree_seance' => 'required|integer|min:1',
+            'semestre' => 'nullable|in:S1,S2,S3,S4,S5,S6',
             'promotion_ids' => 'sometimes|array',
             'promotion_ids.*' => 'integer|distinct',
         ]);
