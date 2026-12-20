@@ -4,28 +4,30 @@ import { useToast } from '../../components/ui/Toast';
 import Modal from '../../components/ui/Modal';
 import { addDays, libelleSemaine, startOfWeek, toISODate } from '../../utils/dates';
 
-// Création d'un emploi du temps HEBDOMADAIRE (brouillon v1) pour une promotion d'une filière du responsable.
+// Création d'un emploi du temps HEBDOMADAIRE (brouillon v1) pour une filière du responsable.
 export default function NouvelEdtModal({ open, filieres, semestreParDefaut = '', onClose, onCreated }) {
   const toast = useToast();
   const [semestre, setSemestre] = useState(semestreParDefaut);
   const [filiereId, setFiliereId] = useState('');
-  const [promotions, setPromotions] = useState([]);
-  const [promotionId, setPromotionId] = useState('');
   const [jour, setJour] = useState(toISODate(addDays(startOfWeek(new Date()), 7)));
   const [envoi, setEnvoi] = useState(false);
+  const [promotions, setPromotions] = useState([]);
+  const [promotionId, setPromotionId] = useState('');
 
   const filiereChoisie = filiereId || (filieres[0] ? String(filieres[0].id) : '');
   const lundi = startOfWeek(new Date(`${jour}T12:00:00`));
 
-  // Promotions de la filière choisie.
+  // Les promotions de la filière choisie : un emploi du temps par promotion et par semaine.
   useEffect(() => {
     if (!open || !filiereChoisie) return undefined;
     let actif = true;
-    setPromotions([]);
-    setPromotionId('');
-    api
-      .get(`/filieres/${filiereChoisie}/promotions`)
-      .then((r) => actif && setPromotions(asList(r.data)))
+    api.get(`/filieres/${filiereChoisie}/promotions`)
+      .then((r) => {
+        if (!actif) return;
+        const liste = asList(r.data);
+        setPromotions(liste);
+        setPromotionId(liste[0] ? String(liste[0].id) : '');
+      })
       .catch(() => actif && setPromotions([]));
     return () => {
       actif = false;
@@ -45,7 +47,6 @@ export default function NouvelEdtModal({ open, filieres, semestreParDefaut = '',
       toast('Emploi du temps créé', `${libelleSemaine(lundi)} • brouillon prêt à être construit.`, 'success');
       onCreated?.(data);
     } catch (err) {
-      // 422 : un emploi du temps existe déjà pour cette promotion et cette semaine.
       toast('Création impossible', apiErrorMessage(err), 'error');
     } finally {
       setEnvoi(false);
@@ -58,20 +59,18 @@ export default function NouvelEdtModal({ open, filieres, semestreParDefaut = '',
         <p className="page-sub" style={{ marginTop: 12 }}>Aucune filière ne vous est attribuée : demandez à l’administration de vous en confier une.</p>
       ) : (
         <form className="form" onSubmit={creer}>
-          <div className="grid-2">
-            <div>
-              <label className="label">Filière</label>
-              <select className="select" required value={filiereChoisie} onChange={(e) => setFiliereId(e.target.value)}>
-                {filieres.map((f) => <option key={f.id} value={f.id}>{f.code ? `${f.code} — ` : ''}{f.nom}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="label">Promotion</label>
-              <select className="select" required value={promotionId} onChange={(e) => setPromotionId(e.target.value)}>
-                <option value="">{promotions.length ? 'Choisir une promotion' : 'Aucune promotion'}</option>
-                {promotions.map((p) => <option key={p.id} value={p.id}>{p.nom} ({p.annee})</option>)}
-              </select>
-            </div>
+          <div>
+            <label className="label">Filière</label>
+            <select className="select" required value={filiereChoisie} onChange={(e) => setFiliereId(e.target.value)}>
+              {filieres.map((f) => <option key={f.id} value={f.id}>{f.code ? `${f.code} — ` : ''}{f.nom}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="label">Promotion</label>
+            <select className="select" required value={promotionId} onChange={(e) => setPromotionId(e.target.value)} disabled={!promotions.length}>
+              {promotions.map((p) => <option key={p.id} value={p.id}>{p.nom} ({p.annee})</option>)}
+              {!promotions.length && <option value="">Aucune promotion dans cette filière</option>}
+            </select>
           </div>
           <div className="grid-2">
             <div>

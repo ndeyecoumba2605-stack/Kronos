@@ -1376,7 +1376,7 @@ paths:
       tags:
       - Import
       summary: Types de données importables (administrateur)
-      description: 'Réponse data, dans l ordre conseillé : type, libelle, description et colonnes (nom, requis, description, exemple). Ordre : utilisateurs (personnel), filieres, promotions, etudiants, modules, modules_promotions, habilitations, groupes, annees, periodes, salles, disponibilites. Les laboratoires reçoivent leurs filières autorisées par la colonne filieres_acces.'
+      description: 'Réponse data, dans l ordre conseillé : type, libelle, description et colonnes (nom, requis, description, exemple). Ordre : utilisateurs (personnel), filieres, promotions, modules, modules_promotions, habilitations, groupes, annees, periodes, salles, disponibilites. Les laboratoires reçoivent leurs filières autorisées par la colonne filieres_acces.'
       responses:
         '200':
           description: OK
@@ -1389,7 +1389,7 @@ paths:
       required: true
       schema:
         type: string
-        enum: [utilisateurs, filieres, promotions, etudiants, modules, modules_promotions, habilitations, groupes, annees, periodes, salles, disponibilites]
+        enum: [utilisateurs, filieres, promotions, modules, modules_promotions, habilitations, groupes, annees, periodes, salles, disponibilites]
     get:
       tags:
       - Import

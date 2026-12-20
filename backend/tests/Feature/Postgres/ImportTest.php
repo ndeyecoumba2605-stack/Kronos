@@ -45,7 +45,7 @@ class ImportTest extends TestCase
 
     public function test_reserve_a_l_administrateur_et_liste_des_types(): void
     {
-        $this->getJson('/api/v1/imports/types')->assertOk()->assertJsonCount(12, 'data')
+        $this->getJson('/api/v1/imports/types')->assertOk()->assertJsonCount(11, 'data')
             ->assertJsonPath('data.0.type', 'utilisateurs');
         Sanctum::actingAs(User::where('email', 'responsable@kronos.test')->first());
         $this->getJson('/api/v1/imports/types')->assertForbidden();
@@ -99,57 +99,34 @@ class ImportTest extends TestCase
         $this->assertSame($avant, $this->compte('salle'));
     }
 
-    public function test_personnel_mot_de_passe_genere_et_controles(): void
+    public function test_utilisateurs_mot_de_passe_genere_et_controles(): void
     {
-        $entete = ['nom', 'prenom', 'email', 'role', 'mot_de_passe', 'actif', 'chef_departement'];
+        $entete = ['nom', 'prenom', 'email', 'role', 'mot_de_passe', 'matricule', 'filiere_code', 'promotion'];
         $bon = $this->csv([$entete,
-            ['Sow', 'Awa', 'awa.sow@kronos.test', 'ENSEIGNANT', '', '', ''],
-            ['Ndiaye', 'Moussa', 'enseignant1@kronos.test', 'ENSEIGNANT', '', '', ''],
-            ['Fall', 'Ali', 'ali.fall@kronos.test', 'responsable', 'Secret2026!', '', 'oui'],
+            ['Sow', 'Awa', 'awa.sow@kronos.test', 'ENSEIGNANT', '', '', '', ''],
+            ['Ba', 'Omar', 'omar.ba@kronos.test', 'ETUDIANT', 'Secret2026!', 'IMP-001', 'INFO-TEST', 'Licence 3'],
+            ['Ndiaye', 'Moussa', 'enseignant1@kronos.test', 'ENSEIGNANT', '', '', '', ''],
         ]);
         $reponse = $this->envoyer('utilisateurs', $bon, false)->assertOk()
             ->assertJsonPath('a_creer', 2)->assertJsonCount(1, 'ignorees')->assertJsonCount(1, 'identifiants');
 
+        $mdp = $reponse->json('identifiants.0.mot_de_passe_temporaire');
         $awa = User::where('email', 'awa.sow@kronos.test')->firstOrFail();
-        $this->assertTrue(Hash::check($reponse->json('identifiants.0.mot_de_passe_temporaire'), $awa->mot_de_passe));
-        $this->assertTrue((bool) User::where('email', 'ali.fall@kronos.test')->value('est_chef_departement'));
-
-        $this->envoyer('utilisateurs', $this->csv([$entete,
-            ['X', '', 'pas-un-email', 'ENSEIGNANT', '', '', ''],
-            ['Y', '', 'y@kronos.test', 'PIRATE', '', '', ''],
-            ['Z', '', 'z@kronos.test', 'ETUDIANT', '', '', ''],
-            ['W', '', 'w@kronos.test', 'ENSEIGNANT', 'court', '', ''],
-            ['V', '', 'v@kronos.test', 'ENSEIGNANT', '', '', 'oui'],
-            ['U', '', 'u@kronos.test', 'ENSEIGNANT', '', '', ''],
-            ['U2', '', 'u@kronos.test', 'ENSEIGNANT', '', '', ''],
-        ]), true)->assertOk()->assertJsonPath('valide', false)->assertJsonCount(6, 'erreurs')
-            ->assertJsonPath('erreurs.2.message', 'Rôle invalide. Valeurs possibles : ADMINISTRATEUR, RESPONSABLE, ENSEIGNANT, SCOLARITE. Les étudiants s’importent avec le type « Étudiants ».');
-    }
-
-    public function test_etudiants_rattaches_a_leur_promotion(): void
-    {
-        $entete = ['nom', 'prenom', 'email', 'matricule', 'filiere_code', 'promotion', 'annee', 'mot_de_passe', 'actif'];
-        $reponse = $this->envoyer('etudiants', $this->csv([$entete,
-            ['Ba', 'Omar', 'omar.ba@kronos.test', 'IMP-001', 'INFO-TEST', 'Licence 3', '', 'Secret2026!', ''],
-            ['Sy', 'Aida', 'aida.sy@kronos.test', 'IMP-002', 'infoTest', 'Licence 3', '', '', ''],
-            ['Dia', 'Lamine', 'lamine.dia@kronos.test', 'IMP-003', 'INFO-TEST', 'Licence 3', '2026-2027', '', ''],
-        ]), true)->assertOk()->assertJsonPath('a_creer', 2)->assertJsonCount(1, 'erreurs');
-
-        $this->envoyer('etudiants', $this->csv([$entete,
-            ['Ba', 'Omar', 'omar.ba@kronos.test', 'IMP-001', 'INFO-TEST', 'Licence 3', '', 'Secret2026!', ''],
-            ['Dia', 'Lamine', 'lamine.dia@kronos.test', 'IMP-003', 'INFO-TEST', 'Licence 3', '2026-2027', '', ''],
-        ]), false)->assertOk()->assertJsonPath('importe', true)->assertJsonCount(1, 'identifiants');
+        $this->assertTrue(Hash::check($mdp, $awa->mot_de_passe));
         $omar = User::where('email', 'omar.ba@kronos.test')->firstOrFail();
-        $this->assertSame('ETUDIANT', $omar->role);
         $this->assertSame('IMP-001', $omar->matricule);
         $this->assertNotNull($omar->promotion_id);
 
-        // Matricule obligatoire, matricule déjà pris, promotion inconnue.
-        $this->envoyer('etudiants', $this->csv([$entete,
-            ['A', '', 'a@kronos.test', '', 'INFO-TEST', 'Licence 3', '', '', ''],
-            ['B', '', 'b@kronos.test', 'IMP-001', 'INFO-TEST', 'Licence 3', '', '', ''],
-            ['C', '', 'c@kronos.test', 'IMP-009', 'INFO-TEST', 'Master 9', '', '', ''],
-        ]), true)->assertOk()->assertJsonCount(3, 'erreurs');
+        $mauvais = $this->csv([$entete,
+            ['X', '', 'pas-un-email', 'ENSEIGNANT', '', '', '', ''],
+            ['Y', '', 'y@kronos.test', 'PIRATE', '', '', '', ''],
+            ['Z', '', 'z@kronos.test', 'ETUDIANT', '', '', '', ''],
+            ['W', '', 'w@kronos.test', 'ENSEIGNANT', 'court', '', '', ''],
+            ['V', '', 'v@kronos.test', 'ENSEIGNANT', '', 'M-1', '', ''],
+            ['U', '', 'u@kronos.test', 'ENSEIGNANT', '', '', '', ''],
+            ['U2', '', 'u@kronos.test', 'ENSEIGNANT', '', '', '', ''],
+        ]);
+        $this->envoyer('utilisateurs', $mauvais, true)->assertOk()->assertJsonPath('valide', false)->assertJsonCount(6, 'erreurs');
     }
 
     public function test_chaine_complete_filieres_promotions_modules_habilitations_groupes_annees_periodes(): void

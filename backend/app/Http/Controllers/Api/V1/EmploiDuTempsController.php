@@ -46,7 +46,7 @@ class EmploiDuTempsController extends Controller
         if (!in_array($user->role, ['ADMINISTRATEUR', 'RESPONSABLE', 'ENSEIGNANT', 'ETUDIANT'])) {
             return response()->json(['message' => 'Accès interdit.'], 403);
         }
-        $query = EmploiDuTemps::query();
+        $query = EmploiDuTemps::query()->with('promotion:id,nom,annee');
         if (in_array($user->role, ['ENSEIGNANT', 'ETUDIANT'])) {
             $query->where('statut', 'PUBLIE');
         } elseif ($request->filled('statut')) {

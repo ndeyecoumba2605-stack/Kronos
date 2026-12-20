@@ -60,6 +60,50 @@ function EnseignantsRattaches({ module, peutModifier }) {
   );
 }
 
+// Promotions qui suivent le module (programme). Liste vide = ouvert à toutes les promotions.
+function PromotionsDuModule({ module, peutModifier }) {
+  const [liste, setListe] = useState(null);
+  const [erreur, setErreur] = useState(false);
+  const [ouvert, setOuvert] = useState(false);
+  const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    let actif = true;
+    setErreur(false);
+    api
+      .get(`/modules/${module.id}/promotions`)
+      .then((r) => actif && setListe(Array.isArray(r.data?.data) ? r.data.data : []))
+      .catch(() => actif && setErreur(true));
+    return () => {
+      actif = false;
+    };
+  }, [module, version]);
+
+  return (
+    <div className="vol-box">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+        <span style={{ fontWeight: 700, fontSize: 12 }}>Promotions concernées</span>
+        {peutModifier && (
+          <button type="button" className="btn btn-sm btn-outline" onClick={() => setOuvert(true)}>
+            Gérer les promotions
+          </button>
+        )}
+      </div>
+      {erreur && <p style={{ fontSize: 11, color: 'var(--accent)' }}>Impossible de charger les promotions.</p>}
+      {!erreur && liste === null && <p style={{ fontSize: 11, color: 'var(--muted)' }}>Chargement…</p>}
+      {!erreur && liste?.length === 0 && <span className="badge badge-warning">Toutes les promotions</span>}
+      {!erreur && liste?.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {liste.map((p) => <span key={p.id} className="badge badge-primary">{p.nom} ({p.annee})</span>)}
+        </div>
+      )}
+      {ouvert && (
+        <ModulePromotionsModal module={module} onClose={() => setOuvert(false)} onSaved={() => setVersion((v) => v + 1)} />
+      )}
+    </div>
+  );
+}
+
 function VolumeBlock({ label, hint, total, heuresProgrammees, restant }) {
   if (!total) return null;
   const programmePlanifie = Math.max(0, Number(heuresProgrammees ?? 0));
@@ -85,11 +129,10 @@ function VolumeBlock({ label, hint, total, heuresProgrammees, restant }) {
 }
 
 // Carte module avec volumes CM / TD / TP séparés (données de ModulePayload).
-export default function ModuleVolumeCard({ module, badge, editable = false, moduleEditable = false, promotions = [], onSaved }) {
+export default function ModuleVolumeCard({ module, badge, editable = false, moduleEditable = false, onSaved }) {
   const toast = useToast();
   const [volumes, setVolumes] = useState({});
   const [editingModule, setEditingModule] = useState(false);
-  const [promosOuvert, setPromosOuvert] = useState(false);
   const [moduleDraft, setModuleDraft] = useState({
     intitule: module.intitule || '',
     volume_cm: module.volume_cm || 0,
@@ -100,8 +143,6 @@ export default function ModuleVolumeCard({ module, badge, editable = false, modu
   const r = module.heures_restantes || {};
   const p = module.heures_programmees || {};
   const total = (module.volume_cm || 0) + (module.volume_td || 0) + (module.volume_tp || 0);
-  const promotionIds = Array.isArray(module.promotion_ids) ? module.promotion_ids.map(Number) : null;
-  const toutesPromotions = promotionIds !== null && promotionIds.length === 0;
 
   useEffect(() => {
     setVolumes(Object.fromEntries((module.volumes_par_groupe || []).map((group) => [
@@ -156,30 +197,15 @@ export default function ModuleVolumeCard({ module, badge, editable = false, modu
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
         <div>
           {badge && <span className="badge badge-primary">{badge}</span>}
-          {toutesPromotions && <span className="badge badge-accent" style={{ marginLeft: 6 }}>Toutes promotions</span>}
           <h3 style={{ fontSize: 15, fontWeight: 700, marginTop: 4 }}>{module.intitule}</h3>
           <p style={{ fontSize: 12, color: 'var(--muted)' }}>Durée d’une séance : <strong>{module.duree_seance} h</strong></p>
-          {promotionIds && promotionIds.length > 0 && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
-              {promotionIds.map((id) => (
-                <span key={id} className="badge badge-neutral">
-                  {promotions.find((x) => Number(x.id) === id)?.nom || `Promotion ${id}`}
-                </span>
-              ))}
-            </div>
-          )}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span className="badge badge-neutral">Total : {total} h</span>
           {moduleEditable && (
-            <>
-              <button type="button" className="btn btn-sm btn-outline" onClick={() => setPromosOuvert(true)}>
-                Promotions
-              </button>
-              <button type="button" className="btn btn-sm btn-outline" onClick={() => setEditingModule((value) => !value)}>
-                {editingModule ? 'Fermer' : 'Modifier'}
-              </button>
-            </>
+            <button type="button" className="btn btn-sm btn-outline" onClick={() => setEditingModule((value) => !value)}>
+              {editingModule ? 'Fermer' : 'Modifier'}
+            </button>
           )}
         </div>
       </div>
@@ -208,6 +234,7 @@ export default function ModuleVolumeCard({ module, badge, editable = false, modu
         </form>
       )}
       {moduleEditable && <EnseignantsRattaches module={module} peutModifier={moduleEditable} />}
+      {moduleEditable && <PromotionsDuModule module={module} peutModifier={moduleEditable} />}
       <VolumeBlock label="CM" hint="Par groupe" total={module.volume_cm} heuresProgrammees={p.cm} restant={r.cm} />
       <VolumeBlock label="TD" hint="Par groupe" total={module.volume_td} heuresProgrammees={p.td} restant={r.td} />
       <VolumeBlock label="TP" hint="Par groupe" total={module.volume_tp} heuresProgrammees={p.tp} restant={r.tp} />
@@ -252,14 +279,6 @@ export default function ModuleVolumeCard({ module, badge, editable = false, modu
           </section>
         );
       })}
-      {promosOuvert && (
-        <ModulePromotionsModal
-          module={module}
-          promotions={promotions}
-          onClose={() => setPromosOuvert(false)}
-          onSaved={onSaved}
-        />
-      )}
     </div>
   );
 }

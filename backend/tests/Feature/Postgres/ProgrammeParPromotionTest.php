@@ -119,7 +119,7 @@ class ProgrammeParPromotionTest extends TestCase
             'nom' => 'L1', 'annee' => '2026-2027', 'effectif' => 1, 'groupes_tp_fixes' => false,
         ]);
         $this->postJson('/api/v1/emplois-du-temps', ['semaine_debut' => '2027-02-01'] + $base + ['promotion_id' => $autre->id])->assertUnprocessable();
-        $this->getJson("/api/v1/emplois-du-temps?filiere_id={$this->filiere}&promotion_id={$this->l2}")->assertJsonCount(1);
+        $this->getJson("/api/v1/emplois-du-temps?filiere_id={$this->filiere}&promotion_id={$this->l2}")->assertJsonCount(1)->assertJsonPath('0.promotion.nom', 'Licence 2');
 
         $corps = [
             'module_id' => $this->module('Bases de données'), 'enseignant_id' => User::where('email', 'enseignant1@kronos.test')->value('id'),

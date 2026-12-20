@@ -1,34 +1,53 @@
-import React, { useState } from 'react';
-import api, { apiErrorMessage } from '../../services/api';
+import React, { useEffect, useState } from 'react';
+import api, { apiErrorMessage, asList } from '../../services/api';
 import { useToast } from './Toast';
 import Modal from './Modal';
+import { ErrorState, Loader } from './States';
 
 /**
  * Promotions qui suivent un module.
- * PUT /modules/{id}/promotions { promotion_ids: [1, 2] } (liste vide = toutes les promotions).
- * Le 422 (promotion déjà planifiée sur ce module) est affiché tel quel.
+ * GET /modules/{id}/promotions : liste actuelle (vide = module ouvert à toutes les promotions).
+ * PUT /modules/{id}/promotions : remplace TOUTE la liste.
  */
-export default function ModulePromotionsModal({ module, promotions, onClose, onSaved }) {
+export default function ModulePromotionsModal({ module, onClose, onSaved }) {
   const toast = useToast();
-  const [choix, setChoix] = useState((module.promotion_ids || []).map(Number));
+  const [promotions, setPromotions] = useState([]);
+  const [choisies, setChoisies] = useState([]);
+  const [chargement, setChargement] = useState(true);
+  const [erreurChargement, setErreurChargement] = useState(null);
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState('');
+  const [essai, setEssai] = useState(0);
 
-  function basculer(id) {
-    setChoix((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
-  }
+  useEffect(() => {
+    let actif = true;
+    setChargement(true);
+    setErreurChargement(null);
+    Promise.all([api.get(`/filieres/${module.filiere_id}/promotions`), api.get(`/modules/${module.id}/promotions`)])
+      .then(([toutes, rattachees]) => {
+        if (!actif) return;
+        setPromotions(asList(toutes.data));
+        setChoisies(asList(rattachees.data).map((p) => Number(p.id)));
+      })
+      .catch((err) => actif && setErreurChargement(err))
+      .finally(() => actif && setChargement(false));
+    return () => {
+      actif = false;
+    };
+  }, [module.id, module.filiere_id, essai]);
 
-  async function enregistrer(e) {
-    e.preventDefault();
+  const basculer = (id) => setChoisies((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
+
+  async function enregistrer() {
     setErreur('');
     setEnvoi(true);
     try {
-      await api.put(`/modules/${module.id}/promotions`, { promotion_ids: choix });
-      toast('Promotions enregistrées', module.intitule, 'success');
+      await api.put(`/modules/${module.id}/promotions`, { promotion_ids: choisies });
+      toast('Programme mis à jour', choisies.length ? `${module.intitule} : ${choisies.length} promotion(s).` : `${module.intitule} : ouvert à toutes les promotions.`, 'success');
       onSaved?.();
       onClose();
     } catch (err) {
-      setErreur(apiErrorMessage(err)); // 422 : message du serveur tel quel
+      setErreur(apiErrorMessage(err));
     } finally {
       setEnvoi(false);
     }
@@ -38,26 +57,30 @@ export default function ModulePromotionsModal({ module, promotions, onClose, onS
     <Modal
       open
       onClose={onClose}
-      title="Promotions du module"
-      subtitle={`${module.intitule} • aucune case cochée = ouvert à toutes les promotions`}
+      width={520}
+      title={`Promotions du module « ${module.intitule} »`}
+      subtitle="Ce module n’apparaît que dans les promotions cochées. Sans aucune case cochée, il reste ouvert à toutes les promotions de la filière."
     >
-      <form className="form" onSubmit={enregistrer}>
-        <div className="stack">
-          {promotions.length === 0 && <p className="page-sub">Cette filière n’a aucune promotion.</p>}
+      {chargement && <Loader />}
+      {erreurChargement && <ErrorState error={erreurChargement} onRetry={() => setEssai((n) => n + 1)} />}
+      {!chargement && !erreurChargement && (
+        <div className="form">
+          {promotions.length === 0 && <p className="page-sub">Cette filière n’a pas encore de promotion.</p>}
           {promotions.map((p) => (
-            <label key={p.id} className="row" style={{ justifyContent: 'flex-start' }}>
-              <input type="checkbox" checked={choix.includes(Number(p.id))} onChange={() => basculer(Number(p.id))} />
-              <span>{p.nom} ({p.annee})</span>
+            <label key={p.id} className="row" style={{ gap: 10, cursor: 'pointer' }}>
+              <input type="checkbox" checked={choisies.includes(Number(p.id))} onChange={() => basculer(Number(p.id))} />
+              <span>{p.nom} <span style={{ color: 'var(--muted)' }}>({p.annee})</span></span>
             </label>
           ))}
+          {erreur && <div className="alert alert-error"><strong>Refusé par le serveur :</strong> {erreur}</div>}
+          <div className="form-actions">
+            <button type="button" className="btn btn-outline" onClick={onClose}>Annuler</button>
+            <button type="button" className="btn btn-primary" disabled={envoi || promotions.length === 0} onClick={enregistrer}>
+              {envoi ? 'Enregistrement…' : 'Enregistrer'}
+            </button>
+          </div>
         </div>
-        {choix.length === 0 && <div className="alert alert-info">Le module sera visible dans toutes les promotions.</div>}
-        {erreur && <div className="alert alert-error">{erreur}</div>}
-        <div className="form-actions">
-          <button type="button" className="btn btn-outline" onClick={onClose}>Annuler</button>
-          <button type="submit" className="btn btn-primary" disabled={envoi}>{envoi ? 'Enregistrement…' : 'Enregistrer'}</button>
-        </div>
-      </form>
+      )}
     </Modal>
   );
 }

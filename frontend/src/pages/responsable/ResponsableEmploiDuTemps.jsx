@@ -16,7 +16,6 @@ import { downloadErrorMessage, downloadResponse } from '../../services/download'
 import LienVisio from '../../components/ui/LienVisio';
 
 const nomComplet = (u) => (u ? [u.prenom, u.nom].filter(Boolean).join(' ') : '—');
-const nomPromotion = (promotions, id) => (promotions || []).find((p) => Number(p.id) === Number(id))?.nom;
 
 // Couleur de fond d'une case selon la disponibilité de l'enseignant affiché (à cette date précise).
 function fondDisponibilite(dispos, jourIdx, cr, date) {
@@ -37,33 +36,26 @@ export default function ResponsableEmploiDuTemps() {
   const [params, setParams] = useSearchParams();
   const [weekStart, setWeekStart] = useState(startOfWeek());
   const [promotionId, setPromotionId] = useState('');
-  const [filtrePromo, setFiltrePromo] = useState(''); // filtre de la liste : ?promotion_id=
   const [ensFiltre, setEnsFiltre] = useState('');
   const [nouvelle, setNouvelle] = useState(null); // { date, creneau }
   const [detail, setDetail] = useState(null);
   const [exportingPdf, setExportingPdf] = useState(false);
 
-  // Données de base : mes emplois du temps (filtrables par promotion), salles, enseignants, promotions de mes filières.
+  // Données de base : mes emplois du temps, salles, enseignants.
   const base = useApi(async () => {
     const [edts, salles, enseignants, filieres] = await Promise.all([
-      api.get('/emplois-du-temps', { params: filtrePromo ? { promotion_id: filtrePromo } : {} }),
+      api.get('/emplois-du-temps'),
       api.get('/salles'),
       api.get('/enseignants'),
       api.get('/filieres'),
     ]);
-    const filieresList = asList(filieres.data);
-    const miennes = filieresList.filter((f) => Number(f.responsable_id) === Number(user.id));
-    const promos = await Promise.all(
-      miennes.map((f) => api.get(`/filieres/${f.id}/promotions`).then((r) => asList(r.data)).catch(() => [])),
-    );
     return {
       edts: asList(edts.data),
       salles: asList(salles.data),
       enseignants: asList(enseignants.data),
-      filieres: filieresList,
-      promotions: promos.flat(),
+      filieres: asList(filieres.data),
     };
-  }, [filtrePromo, user.id]);
+  });
 
   const premierEdtDisponible = base.data?.edts.find((x) => String(x.id) !== String(deletedEdtId));
   const edtId = params.get('edt') || (premierEdtDisponible ? String(premierEdtDisponible.id) : '');
@@ -81,14 +73,14 @@ export default function ResponsableEmploiDuTemps() {
     [edt.data?.filiere_id],
   );
 
-  // Un emploi du temps concerne UNE promotion : on la verrouille. Sans promotion (anciens EDT), choix libre.
   useEffect(() => {
-    if (edt.data?.promotion_id) {
-      const cible = String(edt.data.promotion_id);
-      if (promotionId !== cible) setPromotionId(cible);
+    const list = promotions.data || [];
+    // Un emploi du temps créé pour une promotion impose cette promotion.
+    const imposee = edt.data?.promotion_id ? String(edt.data.promotion_id) : null;
+    if (imposee && list.some((p) => String(p.id) === imposee)) {
+      if (promotionId !== imposee) setPromotionId(imposee);
       return;
     }
-    const list = promotions.data || [];
     if (list.length && !list.some((p) => String(p.id) === promotionId)) setPromotionId(String(list[0].id));
   }, [promotions.data, promotionId, edt.data?.promotion_id]);
 
@@ -105,7 +97,6 @@ export default function ResponsableEmploiDuTemps() {
     setWeekStart(startOfWeek(new Date(prochaine.debut)));
   }, [edt.data?.id]);
 
-  // Modules au programme de la promotion de l'EDT (+ modules sans promotion, visibles partout).
   const modules = useApi(
     () =>
       edt.data && promotionId
@@ -159,14 +150,9 @@ export default function ResponsableEmploiDuTemps() {
     return (
       <>
         <EmptyState
-          title={filtrePromo ? 'Aucun emploi du temps pour cette promotion' : 'Aucun emploi du temps'}
-          message={filtrePromo ? 'Retirez le filtre ou créez un emploi du temps pour cette promotion.' : 'Créez un premier emploi du temps (brouillon) pour commencer à planifier.'}
-          action={(
-            <div className="row">
-              {filtrePromo && <button type="button" className="btn btn-outline" onClick={() => setFiltrePromo('')}>Retirer le filtre</button>}
-              <button type="button" className="btn btn-primary" onClick={() => setCreationOpen(true)}>+ Nouvel emploi du temps</button>
-            </div>
-          )}
+          title="Aucun emploi du temps"
+          message="Créez un premier emploi du temps (brouillon) pour commencer à planifier."
+          action={<button type="button" className="btn btn-primary" onClick={() => setCreationOpen(true)}>+ Nouvel emploi du temps</button>}
         />
         {creationModal}
       </>
@@ -217,7 +203,7 @@ export default function ResponsableEmploiDuTemps() {
         },
         responseType: 'blob',
       });
-      downloadResponse(response, 'KRONOS_Emploi_du_temps.pdf');
+      downloadResponse(response, 'HORORA_Emploi_du_temps.pdf');
       toast('Téléchargement prêt', 'L’emploi du temps a été exporté en PDF.', 'success');
     } catch (err) {
       toast('Export PDF impossible', await downloadErrorMessage(err, 'Le téléchargement a échoué.'), 'error');
@@ -253,7 +239,6 @@ export default function ResponsableEmploiDuTemps() {
           <div className="row">
             <h1 style={{ fontSize: 19 }}>Constructeur d’emploi du temps — {filiere?.nom || '…'}</h1>
             {e && <span className={`badge ${publie ? 'badge-success' : 'badge-warning'}`}>{e.statut} • v{e.version}</span>}
-            {e && (e.promotion?.nom || promotion?.nom) && <span className="badge badge-primary">{e.promotion?.nom || promotion?.nom}</span>}
           </div>
           <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 3 }}>
             Fond de grille : <span style={{ color: '#166534', fontWeight: 600 }}>Vert = Dispo Présentiel</span> •{' '}
@@ -262,32 +247,16 @@ export default function ResponsableEmploiDuTemps() {
           </p>
         </div>
         <div className="row">
-          <select
-            className="select select-auto"
-            value={filtrePromo}
-            onChange={(ev) => { setFiltrePromo(ev.target.value); setParams({}); }}
-            title="Filtrer la liste par promotion"
-          >
-            <option value="">Toutes les promotions</option>
-            {base.data.promotions.map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
-          </select>
           <select className="select select-auto" value={edtId} onChange={(ev) => setParams({ edt: ev.target.value })}>
             {base.data.edts.map((x) => {
               const f = base.data.filieres.find((fi) => Number(fi.id) === Number(x.filiere_id));
               const quand = x.semaine_debut ? `Sem. du ${formatDate(lundiDepuis(x.semaine_debut))}` : x.semestre;
-              const promo = nomPromotion(base.data.promotions, x.promotion_id);
-              return <option key={x.id} value={x.id}>{f?.code || f?.nom || 'Filière'}{promo ? ` • ${promo}` : ''} — {quand} ({x.statut})</option>;
+              return <option key={x.id} value={x.id}>{f?.code || f?.nom || 'Filière'}{x.promotion?.nom ? ` ${x.promotion.nom}` : ''} — {quand} ({x.statut})</option>;
             })}
           </select>
-          {e?.promotion_id ? (
-            <span className="badge badge-neutral">
-              {promotion?.nom || e.promotion?.nom}{promotion ? ` (${promotion.effectif} ét.)` : ''}
-            </span>
-          ) : (
-            <select className="select select-auto" value={promotionId} onChange={(ev) => setPromotionId(ev.target.value)}>
-              {(promotions.data || []).map((p) => <option key={p.id} value={p.id}>{p.nom} ({p.effectif} ét.)</option>)}
-            </select>
-          )}
+          <select className="select select-auto" value={promotionId} onChange={(ev) => setPromotionId(ev.target.value)} disabled={!!e?.promotion_id}>
+            {(promotions.data || []).filter((p) => !e?.promotion_id || Number(p.id) === Number(e.promotion_id)).map((p) => <option key={p.id} value={p.id}>{p.nom} ({p.effectif} ét.)</option>)}
+          </select>
           <button type="button" className="btn btn-outline" onClick={() => setCreationOpen(true)}>+ Nouvel emploi du temps</button>
           <button
             type="button"
