@@ -100,7 +100,8 @@ export function homePathFor(role) {
 export function menuFor(role) {
   const config = ROLE_CONFIG[role];
   if (!config) return [];
-  const common = [];
+      // « action » au lieu de « to » : l'entrée ouvre le panneau de l'assistant sans changer de page.
+    const common = [{ action: 'assistant', label: 'Assistant', icon: 'sparkle' }];
   if (NOTIFICATION_ROLES.includes(role)) {
     common.push({ to: '/notifications', label: 'Notifications', icon: 'bell', badgeKey: 'notifications' });
   }

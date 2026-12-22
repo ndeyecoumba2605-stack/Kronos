@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { useAuth } from '../context/AuthContext';
 import { MESSAGERIE_ROLES, NOTIFICATION_ROLES, menuFor, roleLabel } from '../config/roles';
 import AppIcon from '../components/ui/AppIcons';
+import AssistantPanel from '../components/assistant/AssistantPanel';
 import api, { asList } from '../services/api';
 import { usePolling } from '../hooks/usePolling';
 import { EVENEMENT_NON_LUS, INTERVALLE_ACTUALISATION } from '../utils/messagerie';
@@ -24,6 +25,8 @@ export default function AppLayout() {
   const canNotif = NOTIFICATION_ROLES.includes(role);
   const canMessages = MESSAGERIE_ROLES.includes(role);
   const [messagesNonLus, setMessagesNonLus] = useState(0);
+  const [assistantOuvert, setAssistantOuvert] = useState(false);
+  const fermerAssistant = useCallback(() => setAssistantOuvert(false), []);
 
   // Badge « Messagerie » : GET /conversations/non-lus toutes les 5 s, sur toutes les pages,
   // en pause quand l'onglet est caché, et tout de suite quand la messagerie marque une conversation lue.
@@ -94,12 +97,16 @@ export default function AppLayout() {
           </div>
 
           <nav className="sidebar-nav">
-            {menu.map((item) => (
+            {menu.map((item) => (item.action === 'assistant' ? (
+              <button key="assistant" type="button" className={`nav-item ${assistantOuvert ? 'active' : ''}`} onClick={() => setAssistantOuvert(true)}>
+                <span><AppIcon name={item.icon} /> <span>{item.label}</span></span>
+              </button>
+            ) : (
               <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
                 <span><AppIcon name={item.icon} /> <span>{item.label}</span></span>
                 {item.badgeKey && compteurs[item.badgeKey] > 0 && <span className="badge badge-solid">{compteurs[item.badgeKey]}</span>}
               </NavLink>
-            ))}
+            )))}
           </nav>
 
           <div className="sidebar-foot">
@@ -117,6 +124,9 @@ export default function AppLayout() {
             </div>
 
             <div className="topbar-right">
+              <button type="button" className="icon-btn" onClick={() => setAssistantOuvert(true)} aria-label="Assistant" title="Assistant">
+                <AppIcon name="sparkle" size={18} />
+              </button>
               {canMessages && (
                 <Link to="/messagerie" className="icon-btn" aria-label="Messagerie" title="Messagerie">
                   <AppIcon name="message" size={18} />
@@ -148,13 +158,20 @@ export default function AppLayout() {
         </div>
 
         <nav className="mobile-nav">
-          {menu.slice(0, 5).map((item) => (
+          {menu.slice(0, 5).map((item) => (item.action === 'assistant' ? (
+            <button key="assistant" type="button" className={`mobile-nav-btn ${assistantOuvert ? 'active' : ''}`} onClick={() => setAssistantOuvert(true)}>
+              <AppIcon name={item.icon} />
+              <span>{item.label}</span>
+            </button>
+          ) : (
             <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `mobile-nav-btn ${isActive ? 'active' : ''}`}>
               <AppIcon name={item.icon} />
               <span>{item.label.split(' ')[0]}</span>
             </NavLink>
-          ))}
+          )))}
         </nav>
+
+        <AssistantPanel open={assistantOuvert} onClose={fermerAssistant} prenom={user?.prenom} />
       </div>
     </div>
   );
