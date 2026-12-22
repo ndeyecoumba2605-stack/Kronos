@@ -28,6 +28,15 @@ return [
         'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
     ],
 
+    // Assistant : l'appel à Gemini se fait toujours depuis le serveur, la clé n'est jamais envoyée au navigateur.
+    'gemini' => [
+        'key' => env('GEMINI_API_KEY'),
+        'model' => env('GEMINI_MODEL', 'gemini-3.8-flash'),
+        'timeout' => (int) env('GEMINI_TIMEOUT', 15),
+        'quota_utilisateur' => (int) env('GEMINI_QUOTA_UTILISATEUR', 20), // appels IA par utilisateur et par jour
+        'quota_global' => (int) env('GEMINI_QUOTA_GLOBAL', 500),          // appels IA par jour pour toute la plateforme
+    ],
+
     // Serveur Jitsi des cours en ligne (public par défaut, ou le vôtre).
     'jitsi' => [
         'url' => env('JITSI_URL', 'https://meet.jit.si'),

@@ -1448,6 +1448,30 @@ paths:
           description: Droit refusé
         '422':
           description: Données invalides
+  /assistant/ask:
+    post:
+      tags:
+      - Assistant
+      summary: Poser une question à l assistant
+      description: 'Corps {question} (2 à 500 caractères). 10 questions par minute. Réponse : reponse (texte), source (REGLES = calculé par la plateforme, IA = Gemini, QUOTA, ERREUR), intention (PLANNING, SALLES, VOLUMES, FERIES, LIBRE) et donnees (liste structurée pour les réponses calculées). Le planning, les salles libres et les volumes horaires reprennent les droits de l application ; les questions libres sont envoyées à Gemini avec un contexte limité au rôle et sans nom, e-mail ni matricule. Quota par utilisateur et par jour (GEMINI_QUOTA_UTILISATEUR).'
+      responses:
+        '200':
+          description: Réponse
+        '401':
+          description: Non connecté
+        '422':
+          description: Question vide ou trop longue
+        '429':
+          description: Trop de questions à la minute
+  /assistant/suggestions:
+    get:
+      tags:
+      - Assistant
+      summary: Exemples de questions adaptés au rôle
+      description: 'Réponse data : liste de textes à proposer à l utilisateur.'
+      responses:
+        '200':
+          description: OK
   /periodes-calendrier:
     get:
       tags:

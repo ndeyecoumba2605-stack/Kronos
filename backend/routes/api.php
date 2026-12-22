@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\V1\GroupeController;
 use App\Http\Controllers\Api\V1\ModuleController;
 use App\Http\Controllers\Api\V1\ModulePromotionController;
 use App\Http\Controllers\Api\V1\MessagerieController;
+use App\Http\Controllers\Api\V1\AssistantController;
 use App\Http\Controllers\Api\V1\ImportController;
 use App\Http\Controllers\Api\V1\MessageController;
 use App\Http\Controllers\Api\V1\AnneeScolaireController;
@@ -85,6 +86,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('imports/types', [ImportController::class, 'types']);
     Route::get('imports/{type}/modele', [ImportController::class, 'modele']);
     Route::post('imports/{type}', [ImportController::class, 'importer'])->middleware('throttle:20,1');
+    Route::post('assistant/ask', [AssistantController::class, 'ask'])->middleware('throttle:10,1');
+    Route::get('assistant/suggestions', [AssistantController::class, 'suggestions']);
     Route::get('annees-scolaires', [AnneeScolaireController::class, 'index']);
     Route::post('annees-scolaires', [AnneeScolaireController::class, 'store']);
     Route::patch('annees-scolaires/{id}', [AnneeScolaireController::class, 'update']);
