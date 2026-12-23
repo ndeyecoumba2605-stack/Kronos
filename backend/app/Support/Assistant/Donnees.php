@@ -23,6 +23,11 @@ class Donnees
 
     public function __construct(private User $u) {}
 
+    public function utilisateur(): User
+    {
+        return $this->u;
+    }
+
     private function appeler(string $classe, string $methode, array $params, mixed ...$args): array
     {
         $requete = Request::create('/', 'GET', $params);

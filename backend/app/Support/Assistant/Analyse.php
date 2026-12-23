@@ -32,6 +32,19 @@ class Analyse
         return (bool) preg_match('/'.$motif.'/', $this->texte);
     }
 
+    /** Demandes que l'assistant ne satisfait jamais : données personnelles ou planning d'une autre personne. */
+    public function sensible(): ?string
+    {
+        if ($this->contient('mot de passe|mdp|identifiant|login|e mail|email|\\bmail\\b|telephone|portable|numero de tel|adresse (mail|electronique)|matricule|salaire|bulletin|releve de notes|liste des (etudiants|utilisateurs|enseignants|comptes|eleves)|(tous|toutes) les (etudiants|utilisateurs|enseignants|comptes|eleves)')) {
+            return 'PERSONNEL';
+        }
+        if ($this->contient('(planning|emploi du temps|cours|seances?) (de|du|d) (m|mr|mme|monsieur|madame|prof|professeur|enseignant|etudiant|eleve|l etudiant|l enseignant)\\b')) {
+            return 'AUTRUI';
+        }
+
+        return null;
+    }
+
     /** @return string PLANNING|SALLES|VOLUMES|FERIES|LIBRE */
     public function intention(): string
     {

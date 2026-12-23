@@ -13,7 +13,7 @@ class GeminiClient
         return (string) config('services.gemini.key') !== '';
     }
 
-    /** @return array{ok: bool, texte?: string, raison?: string} */
+    /** @return array{ok: bool, texte?: string, raison?: string, detail?: string} */
     public static function generer(string $consignes, string $contexte, string $question): array
     {
         $modele = config('services.gemini.model');
@@ -30,22 +30,60 @@ class GeminiClient
         } catch (\Throwable $e) {
             Log::warning('Gemini injoignable : '.get_class($e));
 
-            return ['ok' => false, 'raison' => 'INJOIGNABLE'];
+            return ['ok' => false, 'raison' => 'INJOIGNABLE', 'detail' => self::detail($e->getMessage())];
         }
 
         if ($reponse->status() === 429) {
-            return ['ok' => false, 'raison' => 'LIMITE'];
+            return ['ok' => false, 'raison' => 'LIMITE', 'detail' => self::detail('HTTP 429 : '.$reponse->json('error.message', 'quota dépassé'))];
         }
         if (! $reponse->successful()) {
             // Ni la question ni la clé ne sont écrites dans les journaux.
             Log::warning('Gemini a répondu '.$reponse->status().' (modèle '.$modele.').');
 
-            return ['ok' => false, 'raison' => in_array($reponse->status(), [400, 401, 403, 404], true) ? 'CONFIGURATION' : 'INDISPONIBLE'];
+            return [
+                'ok' => false,
+                'raison' => in_array($reponse->status(), [400, 401, 403, 404], true) ? 'CONFIGURATION' : 'INDISPONIBLE',
+                'detail' => self::detail('HTTP '.$reponse->status().' (modèle '.$modele.') : '.$reponse->json('error.message', 'sans message')),
+            ];
         }
 
         $texte = collect($reponse->json('candidates.0.content.parts', []))->pluck('text')->filter()->implode('');
         $texte = trim($texte);
 
-        return $texte === '' ? ['ok' => false, 'raison' => 'VIDE'] : ['ok' => true, 'texte' => $texte];
+        return $texte === '' ? ['ok' => false, 'raison' => 'VIDE', 'detail' => 'Réponse vide ou bloquée par les filtres de sécurité de Gemini.'] : ['ok' => true, 'texte' => $texte];
+    }
+
+    /** Modèles de la clé qui savent répondre (generateContent), pour choisir GEMINI_MODEL. */
+    public static function modeles(): array
+    {
+        try {
+            $r = Http::timeout((int) config('services.gemini.timeout'))
+                ->withHeaders(['x-goog-api-key' => config('services.gemini.key')])
+                ->acceptJson()->get('https://generativelanguage.googleapis.com/v1beta/models', ['pageSize' => 200]);
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'detail' => self::detail($e->getMessage())];
+        }
+        if (! $r->successful()) {
+            return ['ok' => false, 'detail' => self::detail('HTTP '.$r->status().' : '.$r->json('error.message', 'sans message'))];
+        }
+
+        return ['ok' => true, 'modeles' => collect($r->json('models', []))
+            ->filter(fn ($m) => in_array('generateContent', $m['supportedGenerationMethods'] ?? [], true))
+            ->map(fn ($m) => preg_replace('#^models/#', '', $m['name']))->values()->all()];
+    }
+
+    /** Message technique court, avec un indice pour les causes les plus fréquentes. Ne contient jamais la clé. */
+    public static function detail(string $message): string
+    {
+        $message = mb_substr(str_replace((string) config('services.gemini.key'), '***', trim($message)), 0, 300);
+        $indice = match (true) {
+            (bool) preg_match('/cURL error 60|SSL certificate/i', $message) => ' Indice : PHP ne trouve pas les certificats SSL. Téléchargez cacert.pem (curl.se/ca/cacert.pem) et renseignez curl.cainfo dans php.ini.',
+            (bool) preg_match('/cURL error (6|7|28)|timed out|Could not resolve/i', $message) => ' Indice : le serveur n’atteint pas internet (connexion, pare-feu ou proxy).',
+            (bool) preg_match('/API key|API_KEY|PERMISSION_DENIED|401|403/i', $message) => ' Indice : vérifiez GEMINI_API_KEY.',
+            (bool) preg_match('/not found|NOT_FOUND|404/i', $message) => ' Indice : le modèle GEMINI_MODEL n’existe pas pour cette clé ; lancez « php artisan assistant:diagnostic » pour voir les modèles disponibles.',
+            default => '',
+        };
+
+        return $message.$indice;
     }
 }

@@ -5,8 +5,6 @@ namespace App\Support\Assistant;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
-use App\Support\Assistant\Analyse;
-use App\Support\Assistant\Donnees;
 
 class Assistant
 {
@@ -15,9 +13,11 @@ class Assistant
     {
         $analyse = new Analyse($question);
         $donnees = new Donnees($u);
-        $intention = $analyse->intention();
+        $sensible = $analyse->sensible();
+        $intention = $sensible ? 'REFUS' : $analyse->intention();
 
         $resultat = match ($intention) {
+            'REFUS' => $this->refusSensible($u, $sensible),
             'PLANNING' => $this->planning($analyse, $donnees),
             'SALLES' => $this->salles($analyse, $donnees),
             'VOLUMES' => $this->volumes($analyse, $donnees),
@@ -29,7 +29,7 @@ class Assistant
             'utilisateur_id' => $u->id, 'intention' => $intention, 'source' => $resultat['source'], 'created_at' => now(),
         ]);
 
-        return ['intention' => $intention] + $resultat;
+        return ['intention' => $intention] + $resultat + ['statut' => 'OK'];
     }
 
     // ----- Réponses calculées par le serveur : exactes, sans IA, sans quota -----
@@ -39,7 +39,7 @@ class Assistant
         [$debut, $fin, $libelle] = $a->periode('semaine');
         $r = $d->planning($debut, $fin);
         if (! $r['ok']) {
-            return ['reponse' => $r['message'], 'source' => 'REGLES'];
+            return $this->refus($d->utilisateur(), $r['message']);
         }
         $seances = $r['seances'];
         $maintenant = now();
@@ -64,7 +64,7 @@ class Assistant
         [$debut, $fin, $plage] = $a->plageHoraire($jour);
         $r = $d->sallesLibres($debut, $fin, $a->typeSalle());
         if (! $r['ok']) {
-            return ['reponse' => $r['message'], 'source' => 'REGLES'];
+            return $this->refus($d->utilisateur(), $r['message']);
         }
         $genre = match ($a->typeSalle()) {'LABO' => 'laboratoire(s)', 'AMPHI' => 'amphithéâtre(s)', 'SALLE' => 'salle(s) de cours', default => 'salle(s)'};
         if ($r['salles'] === []) {
@@ -82,7 +82,7 @@ class Assistant
     {
         $r = $d->volumes($a);
         if (! $r['ok']) {
-            return ['reponse' => $r['message'], 'source' => 'REGLES'];
+            return $this->refus($d->utilisateur(), $r['message']);
         }
         $type = strtolower((string) $a->typeSeance());
         $lignes = array_map(function ($v) use ($type) {
@@ -114,24 +114,78 @@ class Assistant
     private function libre(User $u, Analyse $a, Donnees $d, string $question): array
     {
         if (! GeminiClient::configure()) {
-            return ['source' => 'ERREUR', 'reponse' => 'L’assistant intelligent n’est pas encore configuré. Vous pouvez tout de même demander : votre planning, les salles libres, les heures restantes d’un module ou les prochains jours fériés.'];
+            return $this->indisponible($u, 'L’assistant intelligent n’est pas encore configuré, je ne peux donc répondre qu’aux questions ci-dessous.', 'La clé GEMINI_API_KEY est absente de backend/.env.');
         }
         if ($this->quotaAtteint($u)) {
-            return ['source' => 'QUOTA', 'reponse' => 'La limite de questions libres est atteinte pour aujourd’hui. Les questions sur votre planning, les salles, les volumes horaires et les jours fériés restent disponibles.'];
+            return ['source' => 'QUOTA', 'statut' => 'QUOTA', 'reponse' => 'Vous avez atteint la limite de questions libres pour aujourd’hui (elle se renouvelle demain).'."\n\n".$this->capacites($u)];
         }
 
         $r = GeminiClient::generer(Guide::CONSIGNES, $this->contexte($u, $d), $question);
         if (! $r['ok']) {
             $message = match ($r['raison']) {
-                'LIMITE' => 'Le service d’IA est momentanément saturé. Réessayez dans une minute.',
+                'LIMITE' => 'Le service d’IA est momentanément saturé : réessayez dans une minute.',
                 'CONFIGURATION' => 'L’assistant intelligent est mal configuré : prévenez l’administrateur.',
-                default => 'L’assistant intelligent est momentanément indisponible. Réessayez plus tard.',
+                default => 'L’assistant intelligent est momentanément indisponible.',
             };
 
-            return ['source' => 'ERREUR', 'reponse' => $message];
+            return $this->indisponible($u, $message, $r['detail'] ?? null);
+        }
+
+        // Réponses codées prévues dans les consignes : le texte affiché est toujours clair.
+        $code = strtoupper(trim($r['texte'], " \t\n\r.\"'«»"));
+        if ($code === 'HORS_SUJET') {
+            return ['source' => 'IA', 'statut' => 'HORS_SUJET', 'reponse' => "Cette question ne concerne pas Kronos ni votre vie universitaire : je ne peux pas y répondre.\n\n".$this->capacites($u)];
+        }
+        if ($code === 'INCONNU') {
+            return ['source' => 'IA', 'statut' => 'INCONNU', 'reponse' => "Je n’ai pas cette information : elle ne figure ni dans le guide de la plateforme ni dans vos données. Pour en savoir plus, adressez-vous au responsable de votre filière ou à l’administration.\n\n".$this->capacites($u)];
         }
 
         return ['source' => 'IA', 'reponse' => $r['texte']];
+    }
+
+    // ----- Refus et indisponibilités : toujours une explication claire et ce qui reste possible -----
+
+    private function refus(User $u, string $message): array
+    {
+        return ['source' => 'REGLES', 'statut' => 'REFUS', 'reponse' => $message."\n\n".$this->capacites($u)];
+    }
+
+    private function refusSensible(User $u, string $categorie): array
+    {
+        $message = $categorie === 'AUTRUI'
+            ? 'Je ne communique que votre propre planning, pas celui d’une autre personne.'
+            : 'Je ne communique pas de données personnelles (adresses e-mail, téléphones, mots de passe, matricules, listes de personnes) dans cette discussion.';
+        $page = match ($u->role) {
+            'RESPONSABLE' => $categorie === 'AUTRUI' ? ' Les emplois du temps de votre filière se consultent dans le menu « Emploi du temps », et vos étudiants dans « Étudiants et délégués ».' : ' Vos étudiants se consultent dans le menu « Étudiants et délégués ».',
+            'ADMINISTRATEUR' => ' Les comptes se consultent dans la page « Utilisateurs ».',
+            default => ' Ces informations restent réservées aux personnes autorisées, depuis leur propre espace.',
+        };
+
+        return ['source' => 'REGLES', 'statut' => 'REFUS', 'reponse' => $message.$page."\n\n".$this->capacites($u)];
+    }
+
+    /** Échec du service d'IA : message clair, ce qui reste possible, et la cause technique pour l'administrateur seulement. */
+    private function indisponible(User $u, string $message, ?string $detail): array
+    {
+        $texte = $message."\n\n".$this->capacites($u);
+        if ($u->role === 'ADMINISTRATEUR' && $detail) {
+            $texte .= "\n\nDétail technique (visible par l’administrateur uniquement) : $detail\nLa commande « php artisan assistant:diagnostic » aide à trouver la cause.";
+        }
+
+        return ['source' => 'ERREUR', 'statut' => 'INDISPONIBLE', 'reponse' => $texte];
+    }
+
+    /** Ce que l'assistant sait faire pour ce rôle. */
+    public function capacites(User $u): string
+    {
+        $lignes = match ($u->role) {
+            'ETUDIANT' => ['votre planning (« Quel est mon planning demain ? », « Quel est mon prochain cours ? »)', 'les prochains jours fériés et vacances'],
+            'ENSEIGNANT' => ['votre planning (« Quel est mon prochain cours ? »)', 'les heures restant à planifier d’un module (« Combien d’heures de TD reste-t-il pour le module Bases de données ? »)', 'les prochains jours fériés et vacances'],
+            'RESPONSABLE', 'ADMINISTRATEUR' => ['les salles libres (« Quelles salles de TP sont libres demain matin ? »)', 'les heures restant à planifier d’un module', 'les prochains jours fériés et vacances'],
+            default => ['les prochains jours fériés et vacances'],
+        };
+
+        return "Ce que je peux vous donner :\n- ".implode("\n- ", $lignes)."\n- des explications sur le fonctionnement de Kronos (si l’assistant intelligent est disponible)";
     }
 
     private function quotaAtteint(User $u): bool
