@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request as ClientRequest;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Laravel\Sanctum\Sanctum;
@@ -242,24 +243,64 @@ class AssistantTest extends TestCase
             ->assertJsonPath('reponse', $this->contient('cacert.pem'));
     }
 
+    /** Lance la commande et renvoie [code de sortie, texte affiché]. */
+    private function diagnostic(): array
+    {
+        $code = Artisan::call('assistant:diagnostic');
+
+        return [$code, Artisan::output()];
+    }
+
     public function test_commande_de_diagnostic(): void
     {
-        $this->artisan('assistant:diagnostic')->expectsOutputToContain('GEMINI_API_KEY est absente')->assertExitCode(1);
+        [$code, $sortie] = $this->diagnostic();
+        $this->assertSame(1, $code);
+        $this->assertStringContainsString('GEMINI_API_KEY est absente', $sortie);
 
         config(['services.gemini.key' => 'cle-de-test', 'services.gemini.model' => 'gemini-x']);
-        Http::fake([
+        $this->refaireFaux([
             'generativelanguage.googleapis.com/v1beta/models?*' => Http::response(['models' => [
                 ['name' => 'models/gemini-x', 'supportedGenerationMethods' => ['generateContent']],
                 ['name' => 'models/embedding-y', 'supportedGenerationMethods' => ['embedContent']],
             ]]),
             'generativelanguage.googleapis.com/*' => Http::response(['candidates' => [['content' => ['parts' => [['text' => 'Bonjour']]]]]]),
         ]);
-        $this->artisan('assistant:diagnostic')->expectsOutputToContain('gemini-x')->expectsOutputToContain('Essai de réponse réussi : Bonjour')->assertExitCode(0);
+        [$code, $sortie] = $this->diagnostic();
+        $this->assertSame(0, $code);
+        $this->assertStringContainsString(' - gemini-x', $sortie);
+        $this->assertStringNotContainsString('embedding-y', $sortie); // seuls les modèles qui savent répondre
+        $this->assertStringContainsString('Essai de réponse réussi : Bonjour', $sortie);
+        $this->assertStringNotContainsString('Comparaison de modèles', $sortie); // modèle rapide : pas de comparaison
 
         config(['services.gemini.model' => 'inconnu']);
-        $this->artisan('assistant:diagnostic')->expectsOutputToContain('ne figure pas dans cette liste')->assertExitCode(0);
+        [, $sortie] = $this->diagnostic();
+        $this->assertStringContainsString('ne figure pas dans cette liste', $sortie);
 
         $this->refaireFaux(['generativelanguage.googleapis.com/*' => Http::response(['error' => ['message' => 'API key not valid']], 400)]);
-        $this->artisan('assistant:diagnostic')->expectsOutputToContain('Liste des modèles impossible')->assertExitCode(1);
+        [$code, $sortie] = $this->diagnostic();
+        $this->assertSame(1, $code);
+        $this->assertStringContainsString('Liste des modèles impossible', $sortie);
+    }
+
+    public function test_le_diagnostic_compare_les_modeles_quand_le_modele_choisi_est_trop_lent(): void
+    {
+        config(['services.gemini.key' => 'cle-de-test', 'services.gemini.model' => 'gemini-lent']);
+        $this->refaireFaux([
+            'generativelanguage.googleapis.com/v1beta/models?*' => Http::response(['models' => array_map(
+                fn ($m) => ['name' => "models/$m", 'supportedGenerationMethods' => ['generateContent']],
+                ['gemini-lent', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite'])]),
+            '*gemini-lent:generateContent' => fn () => throw new ConnectionException('cURL error 28: Operation timed out'),
+            '*gemini-flash-lite-latest:generateContent' => Http::response(['candidates' => [['content' => ['parts' => [['text' => 'Bonjour']]]]]]),
+            '*gemini-2.5-flash-lite:generateContent' => Http::response([], 500),
+        ]);
+
+        [$code, $sortie] = $this->diagnostic();
+        $this->assertSame(0, $code);
+        $this->assertStringContainsString('Essai de réponse échoué avec gemini-lent', $sortie);
+        $this->assertStringContainsString('trop de temps à répondre', $sortie);
+        $this->assertStringContainsString('gemini-flash-lite-latest : réussi', $sortie);
+        $this->assertStringContainsString('gemini-2.5-flash-lite : échec', $sortie);
+        $this->assertStringContainsString('Le plus rapide : gemini-flash-lite-latest', $sortie);
+        $this->assertStringContainsString('GEMINI_MODEL=gemini-flash-lite-latest', $sortie);
     }
 }
