@@ -76,6 +76,17 @@ export default function ModulesParFiliere({ onlyMine = false }) {
     }
   }
 
+  async function supprimerModule(m) {
+    if (!window.confirm(`Supprimer définitivement le module « ${m.intitule} » ? Il sera retiré de toutes ses promotions, avec ses groupes propres et ses rattachements d’enseignants.`)) return;
+    try {
+      await api.delete(`/modules/${m.id}`);
+      toast('Module supprimé', m.intitule, 'success');
+      modules.reload();
+    } catch (err) {
+      toast('Suppression impossible', apiErrorMessage(err), 'error');
+    }
+  }
+
   // Le serveur trie par semestre ; on regroupe pour que la liste reste lisible.
   const visibles = (modules.data || []).filter((m) => !semestre || (semestre === 'AUCUN' ? !m.semestre : m.semestre === semestre));
   const groupes = [...new Set(visibles.map((m) => m.semestre || 'AUCUN'))].map((cle) => ({
@@ -132,14 +143,20 @@ export default function ModulesParFiliere({ onlyMine = false }) {
           </h2>
           <div className="grid-2">
             {g.modules.map((m) => (
-              <ModuleVolumeCard
-                key={m.id}
-                module={m}
-                badge={`Module n° ${m.id}`}
-                editable={onlyMine && user.role === 'RESPONSABLE'}
-                moduleEditable={user.role === 'ADMINISTRATEUR' || (onlyMine && user.role === 'RESPONSABLE')}
-                onSaved={modules.reload}
-              />
+              <div key={m.id} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <ModuleVolumeCard
+                  module={m}
+                  badge={`Module n° ${m.id}`}
+                  editable={onlyMine && user.role === 'RESPONSABLE'}
+                  moduleEditable={user.role === 'ADMINISTRATEUR' || (onlyMine && user.role === 'RESPONSABLE')}
+                  onSaved={modules.reload}
+                />
+                {(user.role === 'ADMINISTRATEUR' || (onlyMine && user.role === 'RESPONSABLE')) && (
+                  <button type="button" className="btn btn-sm btn-outline" style={{ alignSelf: 'flex-end' }} onClick={() => supprimerModule(m)}>
+                    Supprimer le module
+                  </button>
+                )}
+              </div>
             ))}
           </div>
         </section>
