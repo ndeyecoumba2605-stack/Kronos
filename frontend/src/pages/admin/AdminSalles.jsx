@@ -66,6 +66,11 @@ export default function AdminSalles() {
                     {s.batiment || 'Bâtiment —'} • Étage {s.etage ?? '—'} • <strong>{s.capacite} places</strong>
                   </p>
                   <p style={{ fontSize: 11.5, color: 'var(--primary)', marginTop: 6 }}>{TYPE_SALLE[s.type] || s.type}{s.accessible_pmr ? ' • Accessible PMR' : ''}</p>
+                  {s.equipements?.length > 0 && (
+                  <p style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 4 }}>
+                    Équipements : {s.equipements.map((e) => e.nom).join(', ')}
+                  </p>
+                )}
                   {s.actif && (
                     <button type="button" className="btn btn-danger-soft btn-sm" style={{ marginTop: 10 }} onClick={() => desactiver(s)}>Retirer la salle</button>
                   )}
