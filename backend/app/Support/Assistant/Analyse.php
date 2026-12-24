@@ -27,9 +27,15 @@ class Analyse
         return trim((string) preg_replace('/\s+/', ' ', $t));
     }
 
+    public function maintenant(): bool
+    {
+        return $this->contient('maintenant|en ce moment|actuellement|temps reel');
+    }
+
     public function contient(string $motif): bool
     {
-        return (bool) preg_match('/'.$motif.'/', $this->texte);
+        // Délimiteur « ~ » : les motifs peuvent contenir des « / » (dates).
+        return (bool) preg_match('~'.$motif.'~', $this->texte);
     }
 
     /** Demandes que l'assistant ne satisfait jamais : données personnelles ou planning d'une autre personne. */
@@ -81,6 +87,13 @@ class Analyse
         } elseif (preg_match('/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/', $t, $m) && checkdate((int) $m[2], (int) $m[1], (int) ($m[3] ?? $jour->year))) {
             $debut = Carbon::create((int) ($m[3] ?? $jour->year), (int) $m[2], (int) $m[1])->startOfDay();
             $libelle = 'le '.$debut->format('d/m/Y');
+        } elseif ($this->contient('semaine derniere|semaine passee')) {
+            $debut = $jour->copy()->subWeek()->startOfWeek();
+
+            return [$debut, $debut->copy()->endOfWeek()->endOfDay(), 'la semaine dernière'];
+        } elseif ($this->contient('\\bhier\\b')) {
+            $debut = $jour->copy()->subDay();
+            $libelle = 'hier';
         } elseif ($this->contient('apres demain')) {
             $debut = $jour->copy()->addDays(2);
             $libelle = 'après-demain';

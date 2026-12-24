@@ -303,4 +303,70 @@ class AssistantTest extends TestCase
         $this->assertStringContainsString('Le plus rapide : gemini-flash-lite-latest', $sortie);
         $this->assertStringContainsString('GEMINI_MODEL=gemini-flash-lite-latest', $sortie);
     }
+
+    private function scolarite(): string
+    {
+        User::firstOrCreate(['email' => 'scol@kronos.test'], ['nom' => 'Scolarité', 'prenom' => 'Service', 'role' => 'SCOLARITE', 'actif' => true, 'mot_de_passe' => 'x']);
+
+        return 'scol@kronos.test';
+    }
+
+    public function test_scolarite_occupation_en_temps_reel_et_salles_libres(): void
+    {
+        $scol = $this->scolarite();
+
+        $this->travelTo('2027-01-11 09:30:00');
+        $this->demander($scol, 'Quelles salles sont occupées en ce moment ?')->assertOk()
+            ->assertJsonPath('source', 'REGLES')->assertJsonPath('statut', 'OK')
+            ->assertJsonPath('reponse', $this->contient('1 salle(s) occupée(s)'))
+            ->assertJsonPath('reponse', $this->contient('TEST-A101 : Bases de données (CM), 09:00–11:00'))
+            ->assertJsonPath('reponse', $this->contient('Libres'));
+
+        $this->travelTo('2027-01-10 12:00:00');
+        $reponse = $this->demander($scol, 'Quelles salles sont libres demain matin ?')->assertOk()->assertJsonPath('intention', 'SALLES');
+        $texte = $reponse->json('reponse');
+        $this->assertStringContainsString('TEST-S101', $texte);
+        $this->assertStringNotContainsString('TEST-A101', $texte); // amphithéâtre pris par le CM de 9h à 11h
+    }
+
+    public function test_scolarite_fiche_d_une_salle_et_historique(): void
+    {
+        $scol = $this->scolarite();
+
+        $this->demander($scol, 'La salle TEST-A101 est-elle occupée le 11/01/2027 ?')->assertOk()
+            ->assertJsonPath('intention', 'OCCUPATION')->assertJsonPath('reponse', $this->contient('09:00–11:00 : Bases de données (CM)'));
+        $this->demander($scol, 'La salle TEST-S101 est-elle occupée le 11/01/2027 ?')->assertOk()
+            ->assertJsonPath('reponse', $this->contient('aucune séance confirmée'));
+
+        $this->travelTo('2027-01-18 10:00:00');
+        $this->demander($scol, 'Historique de la salle TEST-A101 la semaine dernière')->assertOk()
+            ->assertJsonPath('intention', 'HISTORIQUE')->assertJsonPath('reponse', $this->contient('1 séance(s)'))
+            ->assertJsonPath('reponse', $this->contient('11/01'));
+        $this->demander($scol, 'Historique de la salle TEST-S101 hier')->assertOk()
+            ->assertJsonPath('reponse', $this->contient('Aucune séance'));
+    }
+
+    public function test_les_outils_de_la_scolarite_restent_refuses_aux_autres_roles(): void
+    {
+        $this->demander('responsable@kronos.test', 'Historique de la salle TEST-A101 la semaine dernière')->assertOk()
+            ->assertJsonPath('statut', 'REFUS')->assertJsonPath('reponse', $this->contient('service de scolarité'));
+        $this->demander('etudiant1@kronos.test', 'La salle TEST-A101 est-elle occupée demain ?')->assertOk()
+            ->assertJsonPath('statut', 'REFUS')->assertJsonPath('reponse', $this->contient('Ce que je peux vous donner'));
+    }
+
+    public function test_la_scolarite_est_prise_en_compte_partout(): void
+    {
+        $scol = $this->scolarite();
+
+        // Sans IA configurée, le message présente ce que la scolarité peut demander.
+        $this->demander($scol, 'Comment fonctionne la messagerie ?')->assertOk()
+            ->assertJsonPath('reponse', $this->contient('occupées en ce moment'))->assertJsonPath('reponse', $this->contient('historique d’une salle'));
+        // Planning personnel et volumes : non applicables, avec explication.
+        $this->demander($scol, 'Quel est mon planning demain ?')->assertOk()->assertJsonPath('statut', 'REFUS');
+        $this->demander($scol, 'Combien d\'heures de TD reste-t-il pour le module Bases de données ?')->assertOk()
+            ->assertJsonPath('statut', 'REFUS')->assertJsonPath('reponse', $this->contient('réservé aux enseignants'));
+        $this->demander($scol, 'Quels sont les prochains jours fériés ?')->assertOk()->assertJsonPath('intention', 'FERIES');
+
+        $this->getJson('/api/v1/assistant/suggestions')->assertOk()->assertJsonFragment(['Quelles salles sont occupées en ce moment ?']);
+    }
 }

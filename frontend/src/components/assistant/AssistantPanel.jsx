@@ -6,7 +6,7 @@ import ReponseCartes, { aDesCartes } from './ReponseCartes';
 // Origine de la réponse : calculée par la plateforme (fiable) ou générée par l'IA (à vérifier).
 const SOURCES = {
   REGLES: { label: 'Calculé par la plateforme', icon: 'check', className: 'asst-source asst-source-ok' },
-  IA: { label: 'Réponse de l’IA, à vérifier', icon: 'sparkle', className: 'asst-source asst-source-ia' },
+  IA: { label: 'Réponse de l’IA', icon: 'sparkle', className: 'asst-source asst-source-ia' },
   QUOTA: { label: 'Limite atteinte', className: 'asst-source' },
   ERREUR: { label: 'Indisponible', className: 'asst-source' },
 };

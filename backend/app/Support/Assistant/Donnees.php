@@ -5,6 +5,8 @@ namespace App\Support\Assistant;
 use App\Http\Controllers\Api\V1\CalendrierController;
 use App\Http\Controllers\Api\V1\FiliereController;
 use App\Http\Controllers\Api\V1\SalleController;
+use App\Http\Controllers\Api\V1\SalleOccupationController;
+use App\Models\Salle;
 use App\Models\User;
 use App\Support\Api\Messagerie;
 use Carbon\Carbon;
@@ -88,6 +90,10 @@ class Donnees
 
     public function sallesLibres(Carbon $debut, Carbon $fin, ?string $type): array
     {
+        // La scolarité n'a pas la recherche de salles libres : on la déduit du calendrier des salles, qu'elle consulte déjà.
+        if ($this->u->role === 'SCOLARITE') {
+            return $this->sallesLibresParCalendrier($debut, $fin, $type);
+        }
         $parametres = ['debut' => $debut->toDateTimeString(), 'fin' => $fin->toDateTimeString()] + ($type ? ['type' => $type] : []);
         $retour = $this->appeler(SalleController::class, 'libres', $parametres);
         if (! $retour['ok']) {
@@ -100,6 +106,87 @@ class Donnees
             'numero' => $s['numero'], 'type' => $s['type'], 'capacite' => (int) $s['capacite'],
             'equipements' => collect($s['equipements'] ?? [])->pluck('nom')->all(),
         ])->values()->all()];
+    }
+
+    private function sallesLibresParCalendrier(Carbon $debut, Carbon $fin, ?string $type): array
+    {
+        $r = $this->appeler(CalendrierController::class, 'salles', ['date' => $debut->toDateString()] + ($type ? ['type' => $type] : []));
+        if (! $r['ok']) {
+            return $r;
+        }
+        $occupees = collect($r['donnees']['evenements'])
+            ->filter(fn ($e) => $e['statut'] === 'CONFIRMEE' && Carbon::parse($e['start'])->lt($fin) && Carbon::parse($e['end'])->gt($debut))
+            ->pluck('resourceId')->unique()->all();
+        $ids = collect($r['donnees']['ressources'])->pluck('id')->reject(fn ($id) => in_array($id, $occupees, true))->all();
+
+        return ['ok' => true, 'salles' => DB::table('salle')->whereIn('id', $ids)->orderBy('numero')->get(['numero', 'type', 'capacite'])
+            ->map(fn ($x) => ['numero' => $x->numero, 'type' => $x->type, 'capacite' => (int) $x->capacite, 'equipements' => []])->all()];
+    }
+
+    /** Salle citée dans la question (par son numéro), le numéro le plus long l'emportant. */
+    public function salleCitee(Analyse $a): ?object
+    {
+        $texte = ' '.$a->texte.' ';
+        $trouvee = null;
+        foreach (DB::table('salle')->where('actif', true)->get(['id', 'numero', 'type']) as $salle) {
+            $numero = Analyse::normaliser($salle->numero);
+            if ($numero !== '' && str_contains($texte, " $numero ") && (! $trouvee || strlen($numero) > strlen(Analyse::normaliser($trouvee->numero)))) {
+                $trouvee = $salle;
+            }
+        }
+
+        return $trouvee;
+    }
+
+    /** Qui occupe quelle salle à cet instant (service de scolarité). */
+    public function occupationTempsReel(?string $type): array
+    {
+        $r = $this->appeler(SalleOccupationController::class, 'index', $type ? ['type' => $type] : []);
+        if (! $r['ok']) {
+            return $r;
+        }
+        $liste = collect($r['donnees']['data'] ?? $r['donnees']);
+
+        return ['ok' => true, 'salles' => $liste->map(fn ($x) => [
+            'numero' => $x['salle']['numero'],
+            'occupee' => $x['etat'] === 'OCCUPEE',
+            'titre' => $x['seance']['title'] ?? null,
+            'debut' => $x['seance']['start'] ?? null,
+            'fin' => $x['seance']['end'] ?? null,
+        ])->values()->all()];
+    }
+
+    /** Séances confirmées d'une salle sur une journée. */
+    public function occupationSalle(object $salle, Carbon $jour): array
+    {
+        $r = $this->appeler(CalendrierController::class, 'salles', ['date' => $jour->toDateString()]);
+        if (! $r['ok']) {
+            return $r;
+        }
+
+        return ['ok' => true, 'seances' => collect($r['donnees']['evenements'])->where('resourceId', (int) $salle->id)
+            ->sortBy('start')->map(fn ($e) => ['titre' => $e['title'], 'debut' => $e['start'], 'fin' => $e['end'], 'annulee' => $e['statut'] === 'ANNULEE'])->values()->all()];
+    }
+
+    /** Passé d'une salle sur une période (service de scolarité). */
+    public function historiqueSalle(object $salle, Carbon $debut, Carbon $fin): array
+    {
+        $r = $this->appeler(SalleController::class, 'historique', ['debut' => $debut->toDateTimeString(), 'fin' => $fin->toDateTimeString()], Salle::findOrFail($salle->id));
+        if (! $r['ok']) {
+            return $r;
+        }
+
+        return ['ok' => true, 'seances' => collect($r['donnees'])->map(fn ($e) => [
+            'titre' => $e['title'], 'debut' => $e['start'], 'fin' => $e['end'], 'annulee' => $e['statut'] === 'ANNULEE',
+        ])->values()->all()];
+    }
+
+    public static function ligneCreneau(array $s, bool $avecDate = false): string
+    {
+        $d = Carbon::parse($s['debut'])->utc();
+
+        return sprintf('- %s%s–%s : %s%s', $avecDate ? $d->locale('fr')->isoFormat('ddd D/MM ') : '', $d->format('H:i'),
+            Carbon::parse($s['fin'])->utc()->format('H:i'), $s['titre'], $s['annulee'] ? ' [annulée]' : '');
     }
 
     // ----- Volumes horaires -----

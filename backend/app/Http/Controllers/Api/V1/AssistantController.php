@@ -25,6 +25,7 @@ class AssistantController extends Controller
             'ETUDIANT' => ['Quel est mon planning demain ?', 'Quel est mon prochain cours ?', 'Ai-je cours cette semaine ?'],
             'ENSEIGNANT' => ['Quel est mon planning demain ?', 'Quel est mon prochain cours ?', 'Combien d’heures de TD reste-t-il pour le module Bases de données ?', 'Comment demander un changement de salle ?'],
             'RESPONSABLE' => ['Quelles salles de TP sont libres demain matin ?', 'Quels amphithéâtres sont libres lundi après-midi ?', 'Combien d’heures de CM reste-t-il pour le module Bases de données ?', 'Comment publier un emploi du temps ?'],
+            'SCOLARITE' => ['Quelles salles sont occupées en ce moment ?', 'Quelles salles sont libres demain matin ?', 'La salle S101 est-elle occupée demain ?', 'Historique de la salle S101 la semaine dernière'],
             'ADMINISTRATEUR' => ['Quelles salles sont libres demain matin ?', 'Combien d’heures de TP reste-t-il pour le module Bases de données ?', 'Comment importer des étudiants ?'],
         ];
 
